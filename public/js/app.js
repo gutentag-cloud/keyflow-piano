@@ -14,6 +14,7 @@ import {
   midiToSpelledNote,
 } from './musicTheory.js';
 import { fingerToSuperscript } from './fingering.js';
+import { computeExpressiveVelocity, getDynamicAtBeat } from './dynamics.js';
 import { BUILTIN_SONGS } from './songs.js';
 import { parseMusicXML, parseMIDI, parseAbcOrNoteText } from './parsers.js';
 import { exportScoreToMidiBytes, triggerMidiDownload } from './midiExport.js';
@@ -63,6 +64,7 @@ const state = {
 
   showStaffLetters: true,
   showFingers: true,
+  showCat: true,
   editMode: false,
   notationStyle: 'letter',
   showOctaves: true,
@@ -93,6 +95,7 @@ const els = {
   studioMenu: document.getElementById('studioMenu'),
 
   voiceSelect: document.getElementById('voiceSelect'),
+  toggleCatCompanion: document.getElementById('toggleCatCompanion'),
   toggleFingers: document.getElementById('toggleFingers'),
   toggleStaffLetters: document.getElementById('toggleStaffLetters'),
   toggleSolfege: document.getElementById('toggleSolfege'),
@@ -123,6 +126,10 @@ const els = {
 
   restartBtn: document.getElementById('restartBtn'),
   playPauseBtn: document.getElementById('playPauseBtn'),
+  playPauseGlyph: document.getElementById('playPauseGlyph'),
+  brandCat: document.getElementById('brandCat'),
+  dynamicBadge: document.getElementById('dynamicBadge'),
+  dynamicText: document.getElementById('dynamicText'),
   seekSlider: document.getElementById('seekSlider'),
   barCounter: document.getElementById('barCounter'),
   bpmReadout: document.getElementById('bpmReadout'),
@@ -386,18 +393,29 @@ function renderAbcdefgEditorial() {
     lines.className = 'tier-lines';
 
     const ds = score.dsAlCoda;
+    const barStart = m * score.beatsPerMeasure;
+    const barEnd = (m + 1) * score.beatsPerMeasure;
+    const barMarks = [];
     if (ds) {
-      const labels = [];
-      if (m === ds.segnoMeasure) labels.push('§ Segno');
-      if (m === ds.codaMeasure) labels.push('⊕ Coda');
-      if (m === ds.toCodaMeasure) labels.push('To Coda ⊕');
-      if (m === ds.dsMeasure) labels.push('D.S. al Coda');
-      if (labels.length) {
-        const mark = document.createElement('div');
-        mark.className = 'bar-form-mark';
-        mark.textContent = labels.join('  ·  ');
-        lines.appendChild(mark);
+      if (m === ds.segnoMeasure) barMarks.push({ text: '§ Segno', cls: 'bar-form-mark' });
+      if (m === ds.codaMeasure) barMarks.push({ text: '⊕ Coda', cls: 'bar-form-mark' });
+      if (m === ds.toCodaMeasure) barMarks.push({ text: 'To Coda ⊕', cls: 'bar-form-mark' });
+      if (m === ds.dsMeasure) barMarks.push({ text: 'D.S. al Coda', cls: 'bar-form-mark' });
+    }
+    const barDyns = (score.dynamics || []).filter((d) => d.beat >= barStart - 0.01 && d.beat < barEnd - 0.01);
+    for (const d of barDyns) barMarks.push({ text: d.mark, cls: 'bar-dyn-mark' });
+    const barHairs = (score.hairpins || []).filter((h) => h.startBeat >= barStart - 0.01 && h.startBeat < barEnd - 0.01);
+    for (const h of barHairs) barMarks.push({ text: h.text || (h.type === 'dim' ? 'dim. >' : 'cresc. <'), cls: 'bar-dyn-hair' });
+    if (barMarks.length) {
+      const wrap = document.createElement('div');
+      wrap.className = 'bar-meta-marks';
+      for (const bm of barMarks) {
+        const sp = document.createElement('span');
+        sp.className = bm.cls;
+        sp.textContent = bm.text;
+        wrap.appendChild(sp);
       }
+      lines.appendChild(wrap);
     }
 
     if (isEl) {
@@ -516,8 +534,10 @@ function updateTimelineCounter() {
 
 function stopPlayback() {
   state.isPlaying = false;
-  els.playPauseBtn.textContent = '▶';
+  if (els.playPauseGlyph) els.playPauseGlyph.textContent = '▶';
+  els.playPauseBtn.classList.remove('is-playing');
   els.playPauseBtn.setAttribute('aria-label', 'Play');
+  els.brandCat?.classList.remove('is-playing');
   audio.stopAll();
   stage.activeAuto.upper.clear();
   stage.activeAuto.lower.clear();
@@ -546,8 +566,10 @@ async function togglePlay() {
   }
   state.isPlaying = true;
   state.lastFrameMs = performance.now();
-  els.playPauseBtn.textContent = '⏸';
+  if (els.playPauseGlyph) els.playPauseGlyph.textContent = '⏸';
+  els.playPauseBtn.classList.add('is-playing');
   els.playPauseBtn.setAttribute('aria-label', 'Pause');
+  els.brandCat?.classList.add('is-playing');
   updateHud();
 }
 
@@ -679,24 +701,51 @@ function animationLoop(nowMs) {
       }
     }
 
+    // Trigger newly reached notes with TRUE musical dynamics (p, mp, mf, f, ff, cresc., >)
+    // and subtle human chord-roll micro-timing so chords breathe naturally instead of sounding robotic!
+    const triggerBatch = [];
     for (const n of state.score.notes) {
       if (!isNoteInInstrument(n) || state.triggeredIds.has(n.id)) continue;
       if (n.startBeat >= prevBeat - 0.02 && n.startBeat <= state.currentBeat + 0.01) {
         const autoSound = state.practiceMode === 'watch' || !isTierPracticed(n.tier);
         if (autoSound) {
           state.triggeredIds.add(n.id);
-          const durSec = Math.max(0.14, n.durationBeats / bps);
-          // Classical dynamic phrasing: downbeats breathe fuller, melody sings above warm accompaniment
-          const beatInBar = n.startBeat % (state.score.beatsPerMeasure || 4);
-          const isDownbeat = Math.abs(beatInBar) < 0.05;
-          const isMidBeat = Math.abs(beatInBar - Math.floor(beatInBar)) < 0.05;
-          const baseVel = n.tier === 'pedal' ? 0.62 : n.tier === 'lower' ? 0.44 : 0.78;
-          const accent = isDownbeat ? 0.14 : isMidBeat ? 0.06 : -0.04;
-          const pitchShape = n.tier === 'upper' ? Math.min(0.1, Math.max(-0.06, (n.midi - 66) * 0.008)) : 0;
-          const vel = Math.max(0.28, Math.min(0.98, baseVel + accent + pitchShape));
-          audio.playNote(n.midi, { durationSec: durSec, velocity: vel, tier: n.tier });
-          stage.spawnSparks(n.midi, n.tier);
+          triggerBatch.push(n);
         }
+      }
+    }
+    if (triggerBatch.length) {
+      // Find top pitch per tier+beat so melody sings naturally over inner chord voices
+      const maxMidiByGroup = new Map();
+      for (const n of triggerBatch) {
+        const gk = `${n.tier}:${Math.round(n.startBeat * 50)}`;
+        maxMidiByGroup.set(gk, Math.max(maxMidiByGroup.get(gk) || -1, n.midi));
+      }
+      // Subtle human roll inside simultaneous notes (0–18 ms)
+      triggerBatch.sort((a, b) => a.startBeat - b.startBeat || a.midi - b.midi);
+      let rollIdx = 0;
+      let lastGroup = '';
+      for (const n of triggerBatch) {
+        const gk = `${n.tier}:${Math.round(n.startBeat * 50)}`;
+        if (gk !== lastGroup) {
+          rollIdx = 0;
+          lastGroup = gk;
+        } else {
+          rollIdx += 1;
+        }
+        const isChordTop = n.midi >= maxMidiByGroup.get(gk);
+        const expr = computeExpressiveVelocity(state.score, n, { isChordTop });
+        const durSec = Math.max(0.14, n.durationBeats / bps);
+        const delaySec = Math.min(0.022, rollIdx * 0.007);
+        audio.playNote(n.midi, {
+          durationSec: durSec,
+          velocity: expr.velocity,
+          tier: n.tier,
+          delaySec,
+          accented: expr.accented,
+        });
+        if (expr.accented) stage.triggerAccent(nowMs);
+        stage.spawnSparks(n.midi, n.tier);
       }
     }
 
@@ -754,7 +803,19 @@ function animationLoop(nowMs) {
     }
     staffRenderer.updatePlayhead(state.currentBeat, activeIds);
     syncTextHighlights(activeIds);
+    const liveDyn = getDynamicAtBeat(state.score, state.currentBeat);
     stage.dsState = { dsTaken: state.dsTaken, codaEntered: state.codaEntered };
+    stage.isPlaying = state.isPlaying;
+    stage.bpm = state.score.bpm * state.speed;
+    stage.currentDynamic = liveDyn;
+    stage.showCat = state.showCat;
+    if (els.dynamicBadge && els.dynamicText) {
+      els.dynamicBadge.dataset.mood = liveDyn.mood.key;
+      els.dynamicText.textContent = liveDyn.mark;
+      document.documentElement.style.setProperty('--dyn-color', liveDyn.mood.color);
+      document.documentElement.style.setProperty('--dyn-glow', liveDyn.mood.glow);
+      document.documentElement.style.setProperty('--dyn-level', String(liveDyn.level.toFixed(2)));
+    }
   }
 
   stage.render(state.currentBeat, nowMs);
@@ -979,6 +1040,10 @@ function bindEvents() {
 
   els.voiceSelect.addEventListener('change', () => {
     audio.setUpperVoice(els.voiceSelect.value);
+  });
+  els.toggleCatCompanion?.addEventListener('change', () => {
+    state.showCat = els.toggleCatCompanion.checked;
+    stage.showCat = state.showCat;
   });
 
   const syncFingersToggle = (on) => {

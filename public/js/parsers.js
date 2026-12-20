@@ -61,7 +61,11 @@ export function parseMusicXML(xmlText, fallbackTitle = 'MusicXML Piece') {
   let foundTempo = false;
 
   const notes = [];
+  const dynamics = [];
+  const hairpins = [];
+  const accents = [];
   const openTies = new Map();
+  let openWedge = null;
 
   parts.forEach((partEl, partIdx) => {
     let divisions = 1;
@@ -107,6 +111,24 @@ export function parseMusicXML(xmlText, fallbackTitle = 'MusicXML Piece') {
               foundTime = true;
             }
           }
+        } else if (tag === 'direction') {
+          const dynEl = child.querySelector('direction-type > dynamics');
+          if (dynEl && dynEl.firstElementChild) {
+            const mark = dynEl.firstElementChild.tagName.toLowerCase();
+            if (/^(ppp|pp|p|mp|mf|f|ff|fff)$/.test(mark)) {
+              dynamics.push({ beat: cursorBeat, mark });
+            }
+          }
+          const wedgeEl = child.querySelector('direction-type > wedge');
+          if (wedgeEl) {
+            const wt = wedgeEl.getAttribute('type');
+            if (wt === 'crescendo' || wt === 'diminuendo') {
+              openWedge = { startBeat: cursorBeat, type: wt === 'diminuendo' ? 'dim' : 'cresc' };
+            } else if (wt === 'stop' && openWedge) {
+              hairpins.push({ startBeat: openWedge.startBeat, endBeat: Math.max(openWedge.startBeat + 0.5, cursorBeat), type: openWedge.type });
+              openWedge = null;
+            }
+          }
         } else if (tag === 'backup') {
           const dur = Number.parseFloat(child.querySelector('duration')?.textContent || '0');
           cursorBeat = Math.max(measureStartBeat, cursorBeat - dur / divisions);
@@ -144,6 +166,9 @@ export function parseMusicXML(xmlText, fallbackTitle = 'MusicXML Piece') {
           else if (!child.querySelector('staff') && midi < 55) tier = 'lower';
 
           const pitchStr = `${step}${alterToAscii(alter)}${octave}`;
+          if (child.querySelector('notations > articulations > accent')) {
+            accents.push({ beat: startBeat, tier });
+          }
           const tieEls = Array.from(child.querySelectorAll('tie'));
           const hasTieStart = tieEls.some((el) => el.getAttribute('type') === 'start');
           const hasTieStop = tieEls.some((el) => el.getAttribute('type') === 'stop');
@@ -176,6 +201,9 @@ export function parseMusicXML(xmlText, fallbackTitle = 'MusicXML Piece') {
     beatsPerMeasure,
     beatType,
     bpm,
+    dynamics,
+    hairpins,
+    accents,
     notes,
   });
 }

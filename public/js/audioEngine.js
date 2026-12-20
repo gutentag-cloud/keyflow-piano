@@ -217,21 +217,24 @@ export class PianoAudioEngine {
     }
   }
 
-  playNote(midi, { durationSec = null, velocity = 0.76, voiceKey = null, tier = 'upper' } = {}) {
+  playNote(midi, { durationSec = null, velocity = 0.76, voiceKey = null, tier = 'upper', delaySec = 0, accented = false } = {}) {
     const ctx = this.ensureContext();
-    const now = ctx.currentTime;
+    const now = ctx.currentTime + Math.max(0, delaySec);
 
     if (voiceKey && this.activeVoices.has(voiceKey)) {
-      this.activeVoices.get(voiceKey).stop(now);
+      this.activeVoices.get(voiceKey).stop(ctx.currentTime);
       this.activeVoices.delete(voiceKey);
     }
 
     let voice;
     const hasSample = this.buffers.size > 0;
+    // Soft p/mp gets extra mellow warmth & longer gentle bloom; accented f/ff gets crisp bite
+    const dynMellow = velocity < 0.48;
+    const relTime = accented ? 0.30 : dynMellow ? 0.56 : 0.44;
 
     if (this.instrument === 'piano') {
       voice = hasSample
-        ? this._playSampledGrand(ctx, now, midi, velocity, { mellow: tier !== 'upper', releaseSec: 0.42 })
+        ? this._playSampledGrand(ctx, now, midi, velocity, { mellow: tier !== 'upper' || dynMellow, releaseSec: relTime })
         : this._synthWarmFallback(ctx, now, midi, velocity);
     } else if (tier === 'pedal') {
       voice = hasSample
@@ -239,8 +242,8 @@ export class PianoAudioEngine {
         : this._synthPedalFallback(ctx, now, midi, velocity);
     } else if (tier === 'lower') {
       voice = hasSample
-        ? this._playSampledGrand(ctx, now, midi, velocity * 0.86, { mellow: true, releaseSec: 0.36 })
-        : this._synthWarmFallback(ctx, now, midi, velocity * 0.75);
+        ? this._playSampledGrand(ctx, now, midi, velocity, { mellow: true, releaseSec: relTime * 0.92 })
+        : this._synthWarmFallback(ctx, now, midi, velocity * 0.85);
     } else if (this.upperVoice === 'organ') {
       voice = this._synthElectoneOrgan(ctx, now, midi, velocity);
     } else if (this.upperVoice === 'strings') {
@@ -252,13 +255,14 @@ export class PianoAudioEngine {
     } else {
       // Default: pure real stereo Concert Grand (Salamander Yamaha C5)!
       voice = hasSample
-        ? this._playSampledGrand(ctx, now, midi, velocity, { mellow: false, releaseSec: 0.46 })
+        ? this._playSampledGrand(ctx, now, midi, velocity, { mellow: dynMellow, releaseSec: relTime })
         : this._synthWarmFallback(ctx, now, midi, velocity);
     }
 
     if (durationSec !== null && durationSec !== undefined) {
-      // Slight natural legato overlap gives classical phrasing a warm human singing feel
-      const holdSec = Math.max(0.14, durationSec + (tier === 'upper' ? 0.09 : 0.06));
+      // Expressive phrasing: soft passages overlap gently; accented notes articulate crisply
+      const legatoTail = accented ? 0.03 : dynMellow ? 0.14 : (tier === 'upper' ? 0.09 : 0.06);
+      const holdSec = Math.max(0.12, durationSec + legatoTail);
       voice.stop(now + holdSec);
     } else if (voiceKey) {
       this.activeVoices.set(voiceKey, voice);
@@ -272,19 +276,27 @@ export class PianoAudioEngine {
     src.buffer = nearest.buffer;
     src.playbackRate.value = Math.pow(2, (midi - nearest.sampleMidi) / 12);
 
-    // Velocity-sensitive tone color: softer playing sounds warm & velvety; louder playing rings bright!
+    const v = Math.max(0.1, Math.min(1.0, velocity));
+    // True piano hammer brightness: whisper p sounds warm felt-mellow (~1.3 kHz),
+    // while ff rings bright and open (~14 kHz)!
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    const baseCut = mellow ? 1850 + velocity * 2600 : 2800 + velocity * 8500;
-    const pitchLift = Math.max(0, (midi - 48) * 65);
-    filter.frequency.setValueAtTime(Math.min(18000, baseCut + pitchLift), now);
-    filter.Q.value = 0.5;
+    const baseCut = mellow
+      ? 900 + Math.pow(v, 1.4) * 5200
+      : 1200 + Math.pow(v, 1.35) * 12800;
+    const pitchLift = Math.max(0, (midi - 48) * 70);
+    filter.frequency.setValueAtTime(Math.min(19000, baseCut + pitchLift), now);
+    filter.Q.value = 0.55;
 
+    // True ~16 dB concert grand dynamic curve (p clearly hushed, ff clearly roaring!)
     const gainNode = ctx.createGain();
-    const amp = Math.min(1.15, (mellow ? 0.52 : 0.72) + velocity * (mellow ? 0.34 : 0.48));
-    // Slight natural velocity curve
-    const curvedAmp = Math.pow(amp, 1.12);
-    gainNode.gain.setValueAtTime(curvedAmp, now);
+    const amp = Math.min(1.22, Math.pow(v, 1.55) * (mellow ? 0.90 : 1.18));
+    // Gentle soft attack on pp/p so notes bloom instead of clicking
+    const attackSec = v < 0.42 ? 0.014 : 0.002;
+    gainNode.gain.setValueAtTime(Math.max(0.0005, amp * (v < 0.42 ? 0.3 : 1)), now);
+    if (attackSec > 0.004) {
+      gainNode.gain.linearRampToValueAtTime(amp, now + attackSec);
+    }
 
     const pan = this._createPanNode(ctx, midi);
 
@@ -308,9 +320,8 @@ export class PianoAudioEngine {
         stopped = true;
         const t = Math.max(ctx.currentTime, when);
         try {
-          // Smooth exponential damper fade (never clicks or clips abruptly!)
           gainNode.gain.cancelScheduledValues(t);
-          gainNode.gain.setValueAtTime(Math.max(0.0005, curvedAmp * 0.9), t);
+          gainNode.gain.setValueAtTime(Math.max(0.0005, amp * 0.88), t);
           gainNode.gain.exponentialRampToValueAtTime(0.0001, t + releaseSec);
           src.stop(t + releaseSec + 0.04);
         } catch {

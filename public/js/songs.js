@@ -41,6 +41,8 @@ const RAW_SONGS = [
     beatType: 4,
     bpm: 87,
     skipAutoPedal: true,
+    dynamics: [{ beat: 0, mark: 'mp' }, { beat: 16, mark: 'mf' }, { beat: 28, mark: 'f' }],
+    hairpins: [{ startBeat: 12, endBeat: 16, type: 'cresc', from: 'mp', to: 'mf' }],
     notes: [
       // Upper Manual (UK): hypnotic pulsing ostinato rising into neoclassical soaring theme
       ...voice([
@@ -111,6 +113,8 @@ const RAW_SONGS = [
     beatType: 4,
     bpm: 94,
     skipAutoPedal: true,
+    dynamics: [{ beat: 0, mark: 'mf' }, { beat: 16, mark: 'mp' }, { beat: 28, mark: 'f' }],
+    hairpins: [{ startBeat: 24, endBeat: 28, type: 'cresc', from: 'mp', to: 'f' }],
     notes: [
       // Upper Manual (UK): bright staccato-feeling sunny melody in D major
       ...voice([
@@ -177,6 +181,7 @@ const RAW_SONGS = [
     beatType: 4,
     bpm: 112,
     skipAutoPedal: true,
+    dynamics: [{ beat: 0, mark: 'mp' }, { beat: 12, mark: 'mf' }, { beat: 21, mark: 'p' }],
     notes: [
       ...voice([
         ['D5', 1], ['G4', 0.5], ['A4', 0.5], ['B4', 0.5], ['C5', 0.5],
@@ -215,6 +220,8 @@ const RAW_SONGS = [
     beatType: 4,
     bpm: 84,
     skipAutoPedal: true,
+    dynamics: [{ beat: 0, mark: 'p' }, { beat: 16, mark: 'mf' }],
+    hairpins: [{ startBeat: 12, endBeat: 16, type: 'cresc', from: 'p', to: 'mf' }],
     notes: [
       ...voice([
         ['F#5', 2], ['E5', 2],
@@ -255,6 +262,7 @@ const RAW_SONGS = [
     beatType: 4,
     bpm: 108,
     skipAutoPedal: true,
+    dynamics: [{ beat: 0, mark: 'mf' }, { beat: 16, mark: 'f' }],
     notes: [
       ...voice([
         ['A4', 1], ['A4', 1], ['Bb4', 1], ['C5', 1],
@@ -295,6 +303,8 @@ const RAW_SONGS = [
     beatType: 4,
     bpm: 64,
     skipAutoPedal: true,
+    dynamics: [{ beat: 0, mark: 'pp' }, { beat: 8, mark: 'p' }, { beat: 14, mark: 'pp' }],
+    hairpins: [{ startBeat: 10, endBeat: 14, type: 'dim', from: 'p', to: 'pp' }],
     notes: [
       ...voice([
         ['G#3', 0.333], ['C#4', 0.333], ['E4', 0.334], ['G#3', 0.333], ['C#4', 0.333], ['E4', 0.334],
@@ -325,6 +335,8 @@ const RAW_SONGS = [
     beatType: 4,
     bpm: 116,
     skipAutoPedal: true,
+    dynamics: [{ beat: 0, mark: 'p' }, { beat: 12, mark: 'mp' }, { beat: 21, mark: 'p' }],
+    hairpins: [{ startBeat: 9, endBeat: 12, type: 'cresc', from: 'p', to: 'mp' }],
     notes: [
       ...voice([
         ['R', 2], ['E5', 0.5], ['D#5', 0.5],

@@ -387,6 +387,31 @@ export function normalizeScore(rawScore) {
       }
     : null;
 
+  const dynamics = Array.isArray(rawScore.dynamics)
+    ? rawScore.dynamics
+        .filter((d) => d && typeof d.mark === 'string' && Number.isFinite(Number(d.beat)))
+        .map((d) => ({ beat: Number(d.beat), mark: String(d.mark).toLowerCase() }))
+        .sort((a, b) => a.beat - b.beat)
+    : [];
+  const hairpins = Array.isArray(rawScore.hairpins)
+    ? rawScore.hairpins
+        .filter((h) => h && Number.isFinite(Number(h.startBeat)) && Number.isFinite(Number(h.endBeat)))
+        .map((h) => ({
+          startBeat: Number(h.startBeat),
+          endBeat: Number(h.endBeat),
+          type: h.type === 'dim' ? 'dim' : 'cresc',
+          from: h.from,
+          to: h.to,
+          text: typeof h.text === 'string' ? h.text : undefined,
+        }))
+        .sort((a, b) => a.startBeat - b.startBeat)
+    : [];
+  const accents = Array.isArray(rawScore.accents)
+    ? rawScore.accents
+        .filter((a) => a && Number.isFinite(Number(a.beat)))
+        .map((a) => ({ beat: Number(a.beat), tier: a.tier || 'all' }))
+    : [];
+
   return {
     id: rawScore.id || `score-${Date.now()}`,
     title: String(rawScore.title || 'Untitled Piece').slice(0, 120),
@@ -401,6 +426,9 @@ export function normalizeScore(rawScore) {
     totalBeats,
     totalMeasures,
     dsAlCoda,
+    dynamics,
+    hairpins,
+    accents,
     notes: normalizedNotes,
   };
 }

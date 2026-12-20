@@ -9,6 +9,7 @@
  */
 
 import { formatNoteLabel, resolveStaffStep, alterToAscii } from './musicTheory.js';
+import { isNoteAccented } from './dynamics.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -150,12 +151,12 @@ export class GrandStaffRenderer {
     const trebleTopClear = Math.max(24, maxTrebleAboveF5 * 5 + (this.showNoteLabels || this.showFingers ? 28 : 12));
     const upperStaveY = (score.dsAlCoda ? 22 : 8) + trebleTopClear;
     const trebleToBassGap = Math.max(
-      isElectone ? 96 : 112,
-      (isElectone ? 84 : 92) + Math.min(isElectone ? 30 : 44, maxTrebleBelowE4 * 4.5) + Math.min(isElectone ? 26 : 36, maxBassAboveA3 * 4)
+      isElectone ? 104 : 118,
+      (isElectone ? 90 : 98) + Math.min(isElectone ? 30 : 44, maxTrebleBelowE4 * 4.5) + Math.min(isElectone ? 26 : 36, maxBassAboveA3 * 4)
     );
     const lowerStaveY = upperStaveY + trebleToBassGap;
     const pedalStaveY = lowerStaveY + Math.max(96, 80 + Math.min(34, maxBassBelowG2 * 3.8));
-    const bottomPad = Math.max(46, 34 + maxBassBelowG2 * 4.5 + (this.showNoteLabels || this.showFingers ? 24 : 10));
+    const bottomPad = Math.max(58, 46 + maxBassBelowG2 * 5 + (this.showNoteLabels || this.showFingers ? 24 : 10));
 
     const staffY = { upper: upperStaveY, lower: lowerStaveY, pedal: pedalStaveY };
     this.tierY = staffY;
@@ -393,8 +394,8 @@ export class GrandStaffRenderer {
         }
       });
 
-      // Draw note letters & fingering numbers strictly OUTSIDE all stems, beams, ledger lines & tuplets!
-      if ((this.showNoteLabels || this.showFingers) && this.svgEl) {
+      // Draw note letters, fingerings, & subtle accents strictly OUTSIDE beams/stems/tuplets!
+      if (this.svgEl) {
         this._drawTierLabels(builtUpper.mappings, upperStave, 'upper');
         this._drawTierLabels(builtLower.mappings, lowerStave, 'lower');
         if (builtPedal && pedalStave) this._drawTierLabels(builtPedal.mappings, pedalStave, 'pedal');
@@ -449,6 +450,61 @@ export class GrandStaffRenderer {
 
     // Deduplicate and sort playhead X calibration points
     this.noteBeatX.sort((a, b) => a.beat - b.beat);
+
+    // Draw engraved dynamics (pp, p, mp, mf, f, ff) & hairpins (< / > / cresc.) in the inter-staff lane!
+    if (this.svgEl && (score.dynamics?.length || score.hairpins?.length)) {
+      const dynY = Math.round((staffY.upper + 80 + staffY.lower + 40) / 2);
+      for (const d of score.dynamics || []) {
+        const x = this._beatToX(d.beat);
+        if (!Number.isFinite(x)) continue;
+        const el = document.createElementNS(SVG_NS, 'text');
+        el.setAttribute('x', String(x + 2));
+        el.setAttribute('y', String(dynY + 5));
+        el.setAttribute('class', `vf-dynamic-mark vf-dyn-${d.mark}`);
+        el.textContent = d.mark;
+        this.svgEl.appendChild(el);
+      }
+      for (const h of score.hairpins || []) {
+        const x1 = this._beatToX(h.startBeat) + 8;
+        const x2 = Math.max(x1 + 26, this._beatToX(h.endBeat) - 10);
+        if (!Number.isFinite(x1) || !Number.isFinite(x2)) continue;
+        if (h.text) {
+          const t = document.createElementNS(SVG_NS, 'text');
+          t.setAttribute('x', String(x1));
+          t.setAttribute('y', String(dynY + 4));
+          t.setAttribute('class', 'vf-hairpin-text');
+          t.textContent = h.text;
+          this.svgEl.appendChild(t);
+          // Dashed continuation line across multi-bar cresc. (e.g. Bars 37-39)
+          const dash = document.createElementNS(SVG_NS, 'line');
+          dash.setAttribute('x1', String(x1 + 42));
+          dash.setAttribute('x2', String(x2));
+          dash.setAttribute('y1', String(dynY));
+          dash.setAttribute('y2', String(dynY));
+          dash.setAttribute('class', 'vf-hairpin-dash');
+          this.svgEl.appendChild(dash);
+        } else {
+          const g = document.createElementNS(SVG_NS, 'g');
+          g.setAttribute('class', 'vf-hairpin');
+          const l1 = document.createElementNS(SVG_NS, 'line');
+          const l2 = document.createElementNS(SVG_NS, 'line');
+          if (h.type === 'dim') {
+            l1.setAttribute('x1', String(x1)); l1.setAttribute('y1', String(dynY - 5));
+            l1.setAttribute('x2', String(x2)); l1.setAttribute('y2', String(dynY));
+            l2.setAttribute('x1', String(x1)); l2.setAttribute('y1', String(dynY + 5));
+            l2.setAttribute('x2', String(x2)); l2.setAttribute('y2', String(dynY));
+          } else {
+            l1.setAttribute('x1', String(x1)); l1.setAttribute('y1', String(dynY));
+            l1.setAttribute('x2', String(x2)); l2.setAttribute('y1', String(dynY));
+            l1.setAttribute('y2', String(dynY - 5));
+            l2.setAttribute('x1', String(x1));
+            l2.setAttribute('x2', String(x2)); l2.setAttribute('y2', String(dynY + 5));
+          }
+          g.append(l1, l2);
+          this.svgEl.appendChild(g);
+        }
+      }
+    }
 
     // Live vertical playhead line
     if (this.svgEl) {
@@ -535,7 +591,20 @@ export class GrandStaffRenderer {
       if (!Number.isFinite(cx)) continue;
       const gk = m.beamGroupKey;
       const baseTopY = Math.max(isUpper ? 34 : 18, groupTop.get(gk) - 5);
-      const baseBotY = Math.min(this.svgHeight - 16, groupBot.get(gk) + 11);
+      const baseBotY = Math.min(this.svgHeight - 18, groupBot.get(gk) + 12);
+
+      // Subtle engraved accent mark (>) strictly above/below accented noteheads
+      if (this.score && m.sourceNotes.some((sn) => isNoteAccented(this.score, sn))) {
+        const accEl = document.createElementNS(SVG_NS, 'text');
+        accEl.setAttribute('x', String(cx));
+        const accY = isUpper
+          ? Math.max(26, baseTopY - (this.showNoteLabels ? 11 : 0) - (this.showFingers ? 10 : 0))
+          : Math.min(this.svgHeight - 4, baseBotY + (this.showNoteLabels ? 11 : 0) + (this.showFingers ? 10 : 0));
+        accEl.setAttribute('y', String(accY));
+        accEl.setAttribute('class', 'vf-accent-mark');
+        accEl.textContent = '>';
+        this.svgEl.appendChild(accEl);
+      }
 
       if (this.showNoteLabels) {
         const lbl = m.sourceNotes.length >= 2

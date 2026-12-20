@@ -13,7 +13,19 @@
     <header class="topbar">
       <div class="topbar-left">
         <div class="brand">
-          <span class="brand-dot" aria-hidden="true"></span>
+          <svg class="brand-cat" id="brandCat" viewBox="0 0 32 30" width="24" height="22" aria-hidden="true">
+            <path class="cat-ear-l" d="M6 13 L4 3 L13 9 Z" />
+            <path class="cat-ear-r" d="M26 13 L28 3 L19 9 Z" />
+            <ellipse cx="16" cy="18" rx="11" ry="9.5" class="cat-face" />
+            <path d="M9.5 11.5 L7.5 6.5 L12.5 9.5 Z" class="cat-ear-inner" />
+            <path d="M22.5 11.5 L24.5 6.5 L19.5 9.5 Z" class="cat-ear-inner" />
+            <circle cx="12" cy="16.5" r="1.4" class="cat-eye" />
+            <circle cx="20" cy="16.5" r="1.4" class="cat-eye" />
+            <ellipse cx="9.2" cy="19.2" rx="1.6" ry="0.9" class="cat-blush" />
+            <ellipse cx="22.8" cy="19.2" rx="1.6" ry="0.9" class="cat-blush" />
+            <path d="M14.7 19.2 L16 20.4 L17.3 19.2" class="cat-mouth" />
+            <path d="M13 21.2 Q14.5 22.8 16 21 Q17.5 22.8 19 21.2" class="cat-mouth" />
+          </svg>
           <span class="brand-name">KeyFlow</span>
         </div>
 
@@ -47,6 +59,10 @@
             <option value="organ">Drawbar Organ</option>
             <option value="strings">Strings</option>
           </select>
+        </label>
+        <label class="pop-row">
+          <span>Companion Cat</span>
+          <input type="checkbox" id="toggleCatCompanion" checked>
         </label>
         <label class="pop-row">
           <span>Show Finger Numbers (1–5)</span>
@@ -134,11 +150,35 @@
     <footer class="dock">
       <div class="dock-left">
         <span id="restartBtn" class="icon-trigger" role="button" tabindex="0" title="Restart (R)" aria-label="Restart">↺</span>
-        <button type="button" id="playPauseBtn" class="play-circle" aria-label="Play" title="Play / Pause (Space)">▶</button>
+        <button type="button" id="playPauseBtn" class="play-circle" aria-label="Play" title="Play / Pause (Space)">
+          <svg class="play-ears" viewBox="0 0 38 14" aria-hidden="true">
+            <path d="M5 13 L9 2 L16 11 Z" />
+            <path d="M33 13 L29 2 L22 11 Z" />
+          </svg>
+          <span id="playPauseGlyph" class="play-glyph">▶</span>
+        </button>
         <div class="scrub-wrap">
           <input type="range" id="seekSlider" min="0" max="100" step="0.05" value="0" aria-label="Position">
           <div class="scrub-meta">
             <span id="barCounter">1 / 8</span>
+            <span id="dynamicBadge" class="dyn-cat-badge" data-mood="happy" title="Live musical dynamic (p · mp · mf · f · ff)">
+              <svg class="dyn-cat-icon" viewBox="0 0 24 22" width="15" height="14" aria-hidden="true">
+                <path d="M4 10 L3 2 L10 7 Z" class="dc-fill" />
+                <path d="M20 10 L21 2 L14 7 Z" class="dc-fill" />
+                <ellipse cx="12" cy="13.5" rx="8.5" ry="7" class="dc-fill" />
+                <g class="dc-eyes-open">
+                  <circle cx="9" cy="12.5" r="1.2" class="dc-ink" />
+                  <circle cx="15" cy="12.5" r="1.2" class="dc-ink" />
+                </g>
+                <g class="dc-eyes-sleepy">
+                  <path d="M7 13 Q9 14.8 11 13" class="dc-stroke" />
+                  <path d="M13 13 Q15 14.8 17 13" class="dc-stroke" />
+                </g>
+                <path d="M10.5 16 Q12 17.5 13.5 16" class="dc-stroke" />
+              </svg>
+              <span id="dynamicText" class="dyn-letter">mf</span>
+              <span class="dyn-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+            </span>
             <span id="bpmReadout">87 BPM</span>
           </div>
         </div>
@@ -184,8 +224,17 @@
     <div class="modal-card">
       <div class="modal-header">
         <div>
-          <h2 id="importModalTitle">Import or Transcribe Notes</h2>
-          <p class="modal-sub">Remembers key signature &amp; barline accidentals · Supports UK / LK / PK</p>
+          <h2 id="importModalTitle">
+            <svg class="modal-cat-mini" viewBox="0 0 24 22" width="18" height="16" aria-hidden="true">
+              <path d="M4 10 L3 2 L10 7 Z" />
+              <path d="M20 10 L21 2 L14 7 Z" />
+              <ellipse cx="12" cy="13.5" rx="8.5" ry="7" />
+              <circle cx="9" cy="12.5" r="1.15" class="mc-eye" />
+              <circle cx="15" cy="12.5" r="1.15" class="mc-eye" />
+            </svg>
+            Import or Transcribe Notes
+          </h2>
+          <p class="modal-sub">Remembers key signature, dynamics &amp; barline accidentals · Supports UK / LK / PK</p>
         </div>
         <span class="modal-close" id="closeImportBtn" role="button" tabindex="0" aria-label="Close">✕</span>
       </div>

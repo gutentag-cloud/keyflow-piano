@@ -1,7 +1,10 @@
 /**
  * Dependency-free Standard MIDI File (SMF Format 1) exporter.
- * Writes Tempo, Time Signature, Key Signature, and separate Electone tracks (UK / LK / PK).
+ * Writes Tempo, Time Signature, Key Signature, and separate Electone tracks (UK / LK / PK)
+ * with expressive velocities matching p / mp / mf / f / ff, hairpins, and accents!
  */
+
+import { computeExpressiveVelocity } from './dynamics.js';
 
 function writeVarLen(val) {
   let v = Math.max(0, Math.round(val));
@@ -90,7 +93,8 @@ export function exportScoreToMidiBytes(score) {
     for (const n of notes) {
       const start = Math.max(0, Math.round(n.startBeat * tpb));
       const end = Math.max(start + 60, Math.round((n.startBeat + n.durationBeats) * tpb));
-      const vel = tier === 'upper' ? 92 : tier === 'lower' ? 74 : 88;
+      const expr = computeExpressiveVelocity(score, n, { isChordTop: true });
+      const vel = Math.max(24, Math.min(124, Math.round(expr.velocity * 120)));
       raw.push({ tick: start, order: 1, bytes: [0x90 | ch, n.midi & 0x7f, vel] });
       raw.push({ tick: end, order: 0, bytes: [0x80 | ch, n.midi & 0x7f, 0] });
     }

@@ -36,6 +36,11 @@ export class FallingNotesStage {
     this.showBarLabels = true;
     this.showKeySigDots = true;
     this.showFingers = true;
+    this.showCat = true;
+    this.isPlaying = false;
+    this.bpm = 87;
+    this.currentDynamic = { mark: 'mf', level: 0.66, mood: { key: 'happy', color: '#fcd34d', glow: 'rgba(252, 211, 77, 0.28)' } };
+    this.lastAccentMs = 0;
     this.notationStyle = 'letter';
     this.handMode = 'all'; // 'all' | 'upper' | 'lower' | 'pedal'
     this.loopRange = null;
@@ -186,19 +191,36 @@ export class FallingNotesStage {
     return this.width / 2;
   }
 
+  triggerAccent(nowMs = performance.now()) {
+    this.lastAccentMs = nowMs;
+  }
+
   spawnSparks(midi, tier = 'upper') {
     const key = this.keyByMidi.get(midi);
     if (!key) return;
     const rect = this._getTierRect(tier);
     const cx = key.x + key.w / 2;
     const color =
-      tier === 'pedal' ? '#34d399'
-        : tier === 'lower' ? '#fbbf24'
-          : tier === 'user' ? '#c4b5fd'
-            : '#22d3ee';
-    for (let i = 0; i < 6; i += 1) {
+      tier === 'pedal' ? '#6ee7b7'
+        : tier === 'lower' ? '#fcd34d'
+          : tier === 'user' ? '#f497a9'
+            : '#67e8f9';
+    if (this.showCat && Math.random() < 0.28) {
+      this.particles.push({
+        x: cx + (Math.random() - 0.5) * 6,
+        y: rect.y - 4,
+        vx: (Math.random() - 0.5) * 0.7,
+        vy: -1.35 - Math.random() * 0.9,
+        size: 3.6 + Math.random() * 1.4,
+        alpha: 0.92,
+        color,
+        kind: 'paw',
+      });
+    }
+    const count = tier === 'user' ? 7 : 5;
+    for (let i = 0; i < count; i += 1) {
       const angle = -Math.PI * (0.15 + Math.random() * 0.7);
-      const speed = 1.2 + Math.random() * 2.6;
+      const speed = 1.2 + Math.random() * 2.5;
       this.particles.push({
         x: cx + (Math.random() - 0.5) * key.w * 0.5,
         y: rect.y + 1,
@@ -207,6 +229,7 @@ export class FallingNotesStage {
         size: 1.8 + Math.random() * 2,
         alpha: 1,
         color,
+        kind: 'spark',
       });
     }
   }
@@ -311,15 +334,31 @@ export class FallingNotesStage {
     const H = this.height;
     const wfBot = this.waterfallBottom;
 
-    // 1. Sleek Console Chassis Background
-    ctx.fillStyle = '#070b14';
+    // 1. Warm Velvet Midnight-Plum Conservatory Backdrop + Live Dynamic Aura
+    ctx.fillStyle = '#0e0c1a';
     ctx.fillRect(0, 0, W, H);
 
     const bgGrad = ctx.createLinearGradient(0, 0, 0, wfBot);
-    bgGrad.addColorStop(0, '#05080f');
-    bgGrad.addColorStop(1, '#0d1526');
+    bgGrad.addColorStop(0, '#0d0b18');
+    bgGrad.addColorStop(1, '#1d1733');
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, W, wfBot);
+
+    const mood = this.currentDynamic?.mood || { key: 'happy', color: '#fcd34d', glow: 'rgba(252, 211, 77, 0.24)' };
+    const dynLevel = this.currentDynamic?.level || 0.66;
+    const beatBreathe = this.isPlaying
+      ? 0.72 + 0.28 * Math.pow(Math.abs(Math.sin((nowMs / 1000) * (this.bpm / 60) * Math.PI * 0.5)), 2)
+      : 0.50 + 0.14 * Math.sin(nowMs * 0.0018);
+    const accentFlash = Math.max(0, 1 - (nowMs - this.lastAccentMs) / 360);
+    const auraR = Math.max(240, W * (0.28 + dynLevel * 0.20 + accentFlash * 0.09));
+    const aura = ctx.createRadialGradient(W * 0.5, wfBot + 10, 10, W * 0.5, wfBot + 10, auraR);
+    aura.addColorStop(0, mood.glow);
+    aura.addColorStop(1, 'rgba(14, 12, 26, 0)');
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, (0.42 + dynLevel * 0.52) * beatBreathe + accentFlash * 0.32);
+    ctx.fillStyle = aura;
+    ctx.fillRect(0, 0, W, wfBot);
+    ctx.restore();
 
     // 2. Subtle octave lane grid
     for (const k of this.keyLayout) {
@@ -415,24 +454,25 @@ export class FallingNotesStage {
         const clippedH = Math.max(4, clippedBot - yTop);
 
         ctx.save();
-        ctx.globalAlpha = isMuted ? 0.18 : (note.tier === 'pedal' ? 0.9 : 1);
+        const dynAlpha = 0.74 + (this.currentDynamic?.level || 0.66) * 0.26;
+        ctx.globalAlpha = isMuted ? 0.18 : (note.tier === 'pedal' ? 0.88 : dynAlpha);
 
-        // Tier color palette
+        // Warm expressive tier color palette (soft shimmer in p, vibrant glow in f/ff)
         const grad = ctx.createLinearGradient(bx, yTop, bx + bw, clippedBot);
         if (note.tier === 'pedal') {
           grad.addColorStop(0, '#059669');
-          grad.addColorStop(1, '#34d399');
+          grad.addColorStop(1, '#6ee7b7');
         } else if (note.tier === 'lower') {
-          grad.addColorStop(0, key.isBlack ? '#b45309' : '#d97706');
-          grad.addColorStop(1, '#fbbf24');
+          grad.addColorStop(0, key.isBlack ? '#d97706' : '#f59e0b');
+          grad.addColorStop(1, '#fde68a');
         } else {
-          grad.addColorStop(0, key.isBlack ? '#0e7490' : '#0891b2');
-          grad.addColorStop(1, '#22d3ee');
+          grad.addColorStop(0, key.isBlack ? '#0891b2' : '#22d3ee');
+          grad.addColorStop(1, '#a5f3fc');
         }
 
         if (isNow && !isMuted) {
-          ctx.shadowColor = note.tier === 'pedal' ? 'rgba(52,211,153,0.75)' : note.tier === 'lower' ? 'rgba(251,191,36,0.75)' : 'rgba(34,211,238,0.8)';
-          ctx.shadowBlur = 12;
+          ctx.shadowColor = note.tier === 'pedal' ? 'rgba(110,231,183,0.82)' : note.tier === 'lower' ? 'rgba(252,211,77,0.82)' : 'rgba(103,232,249,0.85)';
+          ctx.shadowBlur = 7 + (this.currentDynamic?.level || 0.66) * 14;
         }
 
         this._roundRect(ctx, bx, yTop, bw, clippedH, Math.min(5, bw / 3));
@@ -474,13 +514,21 @@ export class FallingNotesStage {
       this._renderDropBeams(ctx);
     }
 
-    // 6. Hit Line glow
-    const lg = ctx.createLinearGradient(0, wfBot - 2, 0, wfBot + 3);
-    lg.addColorStop(0, 'rgba(34,211,238,0)');
-    lg.addColorStop(0.5, 'rgba(34,211,238,0.65)');
-    lg.addColorStop(1, 'rgba(15,23,42,0.95)');
+    // 6. Dynamic Hit Line glow
+    const lg = ctx.createLinearGradient(0, wfBot - 3, 0, wfBot + 3);
+    lg.addColorStop(0, 'rgba(255,255,255,0)');
+    lg.addColorStop(0.5, mood.color);
+    lg.addColorStop(1, 'rgba(14,12,26,0.95)');
+    ctx.save();
+    ctx.globalAlpha = 0.52 + dynLevel * 0.34 + accentFlash * 0.2;
     ctx.fillStyle = lg;
-    ctx.fillRect(0, wfBot - 2, W, 5);
+    ctx.fillRect(0, wfBot - 3, W, 6);
+    ctx.restore();
+
+    // 6b. Cozy Animated Piano-Companion Cat (perched lightly at the top-left lid edge!)
+    if (this.showCat && wfBot >= 96) {
+      this._drawCompanionCat(ctx, 52, wfBot - 4, nowMs, accentFlash);
+    }
 
     // 7. Keyboards (3 stacked Electone tiers OR 1 Grand Piano)
     const alteredPcs = this._getKeySigPitchClasses();
@@ -503,13 +551,13 @@ export class FallingNotesStage {
       this._renderKeyFingeringNumbers(ctx, currentBeat);
     }
 
-    // 9. Spark Particles
+    // 9. Spark & Cute Paw-Print Particles
     for (let i = this.particles.length - 1; i >= 0; i -= 1) {
       const p = this.particles[i];
       p.x += p.vx;
       p.y += p.vy;
-      p.vy += 0.12;
-      p.alpha -= 0.036;
+      p.vy += p.kind === 'paw' ? 0.04 : 0.12;
+      p.alpha -= p.kind === 'paw' ? 0.022 : 0.036;
       if (p.alpha <= 0) {
         this.particles.splice(i, 1);
         continue;
@@ -517,12 +565,237 @@ export class FallingNotesStage {
       ctx.save();
       ctx.globalAlpha = p.alpha;
       ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-      ctx.fill();
+      if (p.kind === 'paw') {
+        // Tiny minimalist 4-pad cat paw print!
+        const r = p.size * 0.55;
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y, r * 1.15, r * 0.9, 0, 0, Math.PI * 2);
+        ctx.fill();
+        const toes = [[-1.1, -1.05], [-0.38, -1.45], [0.38, -1.45], [1.1, -1.05]];
+        for (const [dx, dy] of toes) {
+          ctx.beginPath();
+          ctx.arc(p.x + dx * r, p.y + dy * r, r * 0.42, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     }
 
+    ctx.restore();
+  }
+
+  _drawCompanionCat(ctx, cx, baseY, nowMs, accentFlash) {
+    const mood = this.currentDynamic?.mood || { key: 'happy', color: '#fcd34d', glow: 'rgba(252,211,77,0.28)' };
+    const t = nowMs / 1000;
+    const beatHz = (this.bpm || 87) / 60;
+    const bob = this.isPlaying
+      ? Math.abs(Math.sin(t * beatHz * Math.PI)) * -(2 + (this.currentDynamic?.level || 0.6) * 3.5)
+      : Math.sin(t * 1.6) * -1.2;
+    const earTwitch = accentFlash * 0.22;
+    const tailSwing = this.isPlaying
+      ? Math.sin(t * beatHz * Math.PI * 0.9) * (0.28 + (this.currentDynamic?.level || 0.5) * 0.28)
+      : Math.sin(t * 1.1) * 0.14;
+
+    ctx.save();
+    ctx.translate(cx, baseY + bob);
+    ctx.globalAlpha = 0.9;
+
+    // Soft glowing velvet cushion halo matching live musical dynamic!
+    const hGrad = ctx.createRadialGradient(0, -24, 4, 0, -24, 38);
+    hGrad.addColorStop(0, mood.glow);
+    hGrad.addColorStop(1, 'rgba(14,12,26,0)');
+    ctx.fillStyle = hGrad;
+    ctx.beginPath();
+    ctx.arc(0, -24, 38, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Swishing tuxedo tail
+    ctx.save();
+    ctx.translate(15, -10);
+    ctx.rotate(tailSwing);
+    ctx.strokeStyle = '#e7d9f2';
+    ctx.lineWidth = 4.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(13, -6, 12, -22);
+    ctx.stroke();
+    ctx.strokeStyle = mood.color;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(11, -17);
+    ctx.lineTo(12, -22);
+    ctx.stroke();
+    ctx.restore();
+
+    // Cozy rounded seated body
+    ctx.fillStyle = '#f5ede0';
+    ctx.beginPath();
+    ctx.ellipse(0, -14, 17, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Cute soft mocha-lavender scarf/collar with live dynamic bell
+    ctx.strokeStyle = mood.color;
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-11, -24);
+    ctx.quadraticCurveTo(0, -19, 11, -24);
+    ctx.stroke();
+    ctx.fillStyle = '#fde68a';
+    ctx.beginPath();
+    ctx.arc(0, -20.5, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cute paws peeking in front
+    ctx.fillStyle = '#fdf8ef';
+    ctx.beginPath();
+    ctx.ellipse(-6.5, -2.5, 4.5, 2.7, 0, 0, Math.PI * 2);
+    ctx.ellipse(6.5, -2.5, 4.5, 2.7, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Head (gently tilts on phrasing)
+    ctx.save();
+    ctx.translate(0, -34);
+    ctx.rotate(this.isPlaying ? Math.sin(t * beatHz * Math.PI * 0.5) * 0.08 : 0);
+
+    // Left ear
+    ctx.save();
+    ctx.rotate(-earTwitch);
+    ctx.fillStyle = '#f5ede0';
+    ctx.beginPath();
+    ctx.moveTo(-13, -4);
+    ctx.lineTo(-15, -20);
+    ctx.lineTo(-3, -11);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#f4a7b9';
+    ctx.beginPath();
+    ctx.moveTo(-11.5, -7);
+    ctx.lineTo(-12.5, -16);
+    ctx.lineTo(-5.5, -11);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Right ear
+    ctx.save();
+    ctx.rotate(earTwitch);
+    ctx.fillStyle = '#f5ede0';
+    ctx.beginPath();
+    ctx.moveTo(13, -4);
+    ctx.lineTo(15, -20);
+    ctx.lineTo(3, -11);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#f4a7b9';
+    ctx.beginPath();
+    ctx.moveTo(11.5, -7);
+    ctx.lineTo(12.5, -16);
+    ctx.lineTo(5.5, -11);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Head oval
+    ctx.fillStyle = '#fdf8ef';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 15.5, 12.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Cute soft calico forehead patch
+    ctx.fillStyle = 'rgba(244, 151, 169, 0.42)';
+    ctx.beginPath();
+    ctx.ellipse(-7, -7, 6.5, 4.5, -0.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rosy cheeks
+    ctx.fillStyle = mood.key === 'starry' || mood.key === 'bright'
+      ? 'rgba(251, 113, 133, 0.55)'
+      : 'rgba(244, 167, 185, 0.36)';
+    ctx.beginPath();
+    ctx.ellipse(-9.5, 3, 2.7, 1.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(9.5, 3, 2.7, 1.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Eyes react dynamically to paused / pp / p / mp / mf / f / ff!
+    const blinking = (t % 4.6) > 4.44;
+    if (!this.isPlaying || mood.key === 'sleepy' || blinking) {
+      ctx.strokeStyle = '#2d2238';
+      ctx.lineWidth = 1.7;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-8.5, 0); ctx.quadraticCurveTo(-5.5, 2.6, -2.5, 0);
+      ctx.moveTo(2.5, 0); ctx.quadraticCurveTo(5.5, 2.6, 8.5, 0);
+      ctx.stroke();
+    } else if (mood.key === 'starry') {
+      ctx.fillStyle = '#2d2238';
+      ctx.beginPath();
+      ctx.arc(-5.5, -0.5, 2.4, 0, Math.PI * 2);
+      ctx.arc(5.5, -0.5, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(-4.7, -1.4, 1.0, 0, Math.PI * 2);
+      ctx.arc(6.3, -1.4, 1.0, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = '#2d2238';
+      ctx.beginPath();
+      ctx.arc(-5.5, -0.5, 2.1, 0, Math.PI * 2);
+      ctx.arc(5.5, -0.5, 2.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(-4.8, -1.2, 0.75, 0, Math.PI * 2);
+      ctx.arc(6.2, -1.2, 0.75, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Nose & tiny :3 smile
+    ctx.fillStyle = '#f497a9';
+    ctx.beginPath();
+    ctx.moveTo(-1.8, 2.2); ctx.lineTo(1.8, 2.2); ctx.lineTo(0, 3.8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#3b2d47';
+    ctx.lineWidth = 1.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-3.2, 4.4);
+    ctx.quadraticCurveTo(-1.6, 6.2, 0, 4.2);
+    ctx.quadraticCurveTo(1.6, 6.2, 3.2, 4.4);
+    ctx.stroke();
+
+    // Whiskers
+    ctx.strokeStyle = 'rgba(59, 45, 71, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(-11, 2); ctx.lineTo(-18, 1);
+    ctx.moveTo(-11, 4.2); ctx.lineTo(-17.5, 5.2);
+    ctx.moveTo(11, 2); ctx.lineTo(18, 1);
+    ctx.moveTo(11, 4.2); ctx.lineTo(17.5, 5.2);
+    ctx.stroke();
+
+    // Floating musical note (f/ff) or sleepy z (p/paused)
+    ctx.fillStyle = mood.color;
+    ctx.font = '700 11px Georgia, serif';
+    ctx.textAlign = 'center';
+    const floatY = -18 - ((t * 14) % 16);
+    const floatAlpha = 1 - ((t * 14) % 16) / 16;
+    ctx.globalAlpha = 0.72 * floatAlpha;
+    if (!this.isPlaying || mood.key === 'sleepy') {
+      ctx.fillText('z', 20 + Math.sin(t * 2) * 3, floatY);
+    } else if (mood.key === 'starry' || mood.key === 'bright') {
+      ctx.fillText('♪', 21 + Math.sin(t * 4) * 3, floatY);
+      ctx.fillText('♫', -21 - Math.cos(t * 3.2) * 3, floatY - 4);
+    } else {
+      ctx.fillText('♪', 20 + Math.sin(t * 2.6) * 3, floatY);
+    }
+
+    ctx.restore();
     ctx.restore();
   }
 
