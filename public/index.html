@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>KeyFlow — Electone &amp; Piano Tutor</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./vendor/vexflow-bravura.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Minimal Single-Row Header -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <span class="brand-name">KeyFlow</span>
+        </div>
+
+        <label for="songSelect" class="sr-only">Choose a song</label>
+        <select id="songSelect" class="clean-select" title="Select song"></select>
+
+        <span id="keyBadge" class="key-badge" role="button" tabindex="0" title="Click to change or transpose key signature">
+          G♯m · 5♯
+        </span>
+      </div>
+
+      <div class="topbar-right">
+        <div class="seg-quiet" id="instrumentSwitch" role="group" aria-label="Instrument">
+          <span class="seg-opt is-active" data-inst="electone" role="button" tabindex="0">Electone</span>
+          <span class="seg-opt" data-inst="piano" role="button" tabindex="0">Piano</span>
+        </div>
+
+        <span id="openImportBtn" class="nav-link" role="button" tabindex="0">Import</span>
+        <span id="menuTriggerBtn" class="nav-link nav-more" role="button" tabindex="0" aria-label="Studio options" title="Options">⋯</span>
+      </div>
+    </header>
+
+    <!-- Studio Options Popover (tucks away secondary tools cleanly) -->
+    <div id="studioMenu" class="popover hidden" role="menu">
+      <div class="pop-section">
+        <label class="pop-row" for="voiceSelect">
+          <span>Upper Voice</span>
+          <select id="voiceSelect" class="pop-select">
+            <option value="grand" selected>Concert Grand (C5)</option>
+            <option value="stagea">Grand + Strings</option>
+            <option value="organ">Drawbar Organ</option>
+            <option value="strings">Strings</option>
+          </select>
+        </label>
+        <label class="pop-row">
+          <span>Show Finger Numbers (1–5)</span>
+          <input type="checkbox" id="toggleFingers" checked>
+        </label>
+        <label class="pop-row">
+          <span>Note Letters on Staff</span>
+          <input type="checkbox" id="toggleStaffLetters" checked>
+        </label>
+        <label class="pop-row">
+          <span>Do-Re-Mi (Solfege)</span>
+          <input type="checkbox" id="toggleSolfege">
+        </label>
+        <label class="pop-row">
+          <span>Octave Numbers</span>
+          <input type="checkbox" id="toggleOctaves" checked>
+        </label>
+        <label class="pop-row">
+          <span>Edit Staff Mode</span>
+          <input type="checkbox" id="toggleEditMode">
+        </label>
+      </div>
+      <div class="pop-divider"></div>
+      <div class="pop-section">
+        <div class="pop-action" id="openKeyMenuBtn" role="menuitem" tabindex="0">Key Signature &amp; Transpose…</div>
+        <div class="pop-action" id="exportMidiBtn" role="menuitem" tabindex="0">Export MIDI (.mid)</div>
+        <div class="pop-action" id="copyAbcdefgBtn" role="menuitem" tabindex="0">Copy ABCDEFG Notes</div>
+        <div class="pop-action" id="downloadTxtBtn" role="menuitem" tabindex="0">Export .txt</div>
+      </div>
+    </div>
+
+    <!-- Clean Score & Typographic ABCDEFG Panel -->
+    <section class="score-panel" aria-label="Sheet Music and ABCDEFG Transcription">
+      <div class="score-strip">
+        <div class="song-meta">
+          <span id="songNote" class="song-note"></span>
+        </div>
+        <div class="strip-right">
+          <div id="editHintBar" class="edit-inline hidden">
+            <span>Click staff to add</span>
+            <select id="editDurationSelect" class="pop-select" aria-label="Note duration">
+              <option value="0.5">1/8</option>
+              <option value="1" selected>1/4</option>
+              <option value="2">1/2</option>
+              <option value="4">1</option>
+            </select>
+            <span id="undoEditBtn" class="mini-link" role="button" tabindex="0">Undo</span>
+            <span id="clearScoreBtn" class="mini-link mini-danger" role="button" tabindex="0">Clear</span>
+          </div>
+
+          <div class="seg-quiet seg-tiny" id="scoreViewSwitch" role="tablist">
+            <span class="seg-opt is-active" data-view="split" role="tab" tabindex="0">Split</span>
+            <span class="seg-opt" data-view="staff" role="tab" tabindex="0">Staff</span>
+            <span class="seg-opt" data-view="letters" role="tab" tabindex="0">Letters</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="score-workspace view-split" id="scoreWorkspace">
+        <div class="staff-viewport" id="staffContainer"></div>
+        <div class="abcdefg-viewport" id="abcdefgContainer" aria-label="Measure by measure ABCDEFG note list"></div>
+      </div>
+    </section>
+
+    <!-- Main Interactive Falling Notes + Electone/Piano Console + Animated Hands -->
+    <main class="stage-section">
+      <div class="stage-overlay-left">
+        <span id="hudStatus" class="hud-caption">Ready — Space to play</span>
+        <span id="hudWaitPrompt" class="hud-wait hidden"></span>
+        <span id="hudStats" class="hud-stats hidden"></span>
+      </div>
+
+      <div class="stage-overlay-right">
+        <span id="midiStatus" class="hud-caption hud-muted">Keys C4–F5</span>
+        <span id="octDown" class="hud-step" role="button" tabindex="0" title="Octave down ([)">−</span>
+        <span id="octUp" class="hud-step" role="button" tabindex="0" title="Octave up (])">+</span>
+      </div>
+
+      <div class="canvas-wrapper" id="canvasWrapper">
+        <canvas id="pianoStageCanvas" aria-label="Electone and Piano falling notes with animated hand guide"></canvas>
+      </div>
+    </main>
+
+    <!-- Sleek, Minimal Bottom Transport Bar -->
+    <footer class="dock">
+      <div class="dock-left">
+        <span id="restartBtn" class="icon-trigger" role="button" tabindex="0" title="Restart (R)" aria-label="Restart">↺</span>
+        <button type="button" id="playPauseBtn" class="play-circle" aria-label="Play" title="Play / Pause (Space)">▶</button>
+        <div class="scrub-wrap">
+          <input type="range" id="seekSlider" min="0" max="100" step="0.05" value="0" aria-label="Position">
+          <div class="scrub-meta">
+            <span id="barCounter">1 / 8</span>
+            <span id="bpmReadout">87 BPM</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="dock-mid">
+        <div class="speed-inline" title="Playback speed">
+          <span class="meta-label">Speed</span>
+          <input type="range" id="speedSlider" min="0.25" max="2.0" step="0.05" value="1.0" aria-label="Speed">
+          <span id="speedValueLabel" class="mono-val">1.00×</span>
+        </div>
+
+        <div class="seg-quiet" id="practiceModeGroup">
+          <span class="seg-opt is-active" data-mode="watch" role="button" tabindex="0">Watch</span>
+          <span class="seg-opt" data-mode="wait" role="button" tabindex="0">Wait</span>
+          <span class="seg-opt" data-mode="follow" role="button" tabindex="0">Play</span>
+        </div>
+
+        <div class="seg-quiet" id="handModeGroup">
+          <span class="seg-opt is-active" data-hand="all" role="button" tabindex="0">All</span>
+          <span class="seg-opt" data-hand="upper" role="button" tabindex="0">UK</span>
+          <span class="seg-opt" data-hand="lower" role="button" tabindex="0">LK</span>
+          <span class="seg-opt" data-hand="pedal" role="button" tabindex="0">PK</span>
+        </div>
+      </div>
+
+      <div class="dock-right">
+        <span id="fingersChip" class="chip-toggle is-on" role="button" tabindex="0" title="Show/hide fingering numbers (1–5)">Fingers</span>
+        <span id="loopChip" class="chip-toggle" role="button" tabindex="0" title="Toggle A–B bar loop">Loop</span>
+        <div id="loopRangeInline" class="loop-inline hidden">
+          <input type="number" id="loopStartInput" class="tiny-num" min="1" value="1" aria-label="Loop start">
+          <span>–</span>
+          <input type="number" id="loopEndInput" class="tiny-num" min="1" value="4" aria-label="Loop end">
+        </div>
+        <span id="metroChip" class="chip-toggle" role="button" tabindex="0" title="Toggle metronome">Tick</span>
+        <input type="range" id="volumeSlider" class="vol-slider" min="0" max="1" step="0.02" value="0.75" aria-label="Volume" title="Volume">
+      </div>
+    </footer>
+  </div>
+
+  <!-- Import Score / ABC / Note Text Modal (No Photo Upload) -->
+  <div class="modal-backdrop hidden" id="importModal" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="importModalTitle">Import or Transcribe Notes</h2>
+          <p class="modal-sub">Remembers key signature &amp; barline accidentals · Supports UK / LK / PK</p>
+        </div>
+        <span class="modal-close" id="closeImportBtn" role="button" tabindex="0" aria-label="Close">✕</span>
+      </div>
+
+      <div class="modal-tabs" role="tablist">
+        <span class="modal-tab is-active" data-mtab="pdf" role="tab" tabindex="0">PDF → MIDI</span>
+        <span class="modal-tab" data-mtab="text" role="tab" tabindex="0">ABC / Letters</span>
+        <span class="modal-tab" data-mtab="file" role="tab" tabindex="0">MusicXML / MIDI</span>
+      </div>
+
+      <div class="modal-body">
+        <div class="mtab-pane" id="mtab-pdf">
+          <div class="pdf-opts-grid">
+            <label class="field-sm">
+              <span>Key</span>
+              <select id="pdfKeySelect" class="clean-select pop-select"></select>
+            </label>
+            <label class="field-sm">
+              <span>Time</span>
+              <select id="pdfTimeSelect" class="clean-select pop-select">
+                <option value="auto" selected>Auto</option>
+                <option value="4/4">4/4</option>
+                <option value="3/4">3/4</option>
+                <option value="2/4">2/4</option>
+                <option value="6/8">6/8</option>
+                <option value="2/2">2/2</option>
+              </select>
+            </label>
+            <label class="field-sm">
+              <span>BPM</span>
+              <input id="pdfBpmInput" type="number" class="tiny-num" min="40" max="220" placeholder="Auto">
+            </label>
+            <label class="field-sm">
+              <span>Pages</span>
+              <select id="pdfPagesSelect" class="clean-select pop-select">
+                <option value="1" selected>1</option>
+                <option value="2">1–2</option>
+                <option value="4">1–4</option>
+                <option value="6">1–6</option>
+              </select>
+            </label>
+          </div>
+
+          <label class="dropzone" for="pdfFileInput" id="pdfDropzone">
+            <input type="file" id="pdfFileInput" accept=".pdf,application/pdf" class="sr-only">
+            <span class="drop-title" id="pdfDropTitle">Choose a sheet music PDF (.pdf)</span>
+            <span class="drop-sub">Powered by local homr 1.0 neural OMR (U-Net + Vision-Transformer) → MusicXML, MIDI &amp; animation</span>
+          </label>
+
+          <div id="pdfResultWrap" class="pdf-result hidden">
+            <div class="pdf-result-head">
+              <div class="pdf-stats">
+                <strong id="pdfResultSummary"></strong>
+                <span id="pdfResultSub" class="drop-sub"></span>
+              </div>
+              <div class="pdf-actions">
+                <span id="pdfDownloadXmlBtn" class="mini-link hidden" role="button" tabindex="0">Download .musicxml</span>
+                <span id="pdfDownloadMidiBtn" class="mini-link" role="button" tabindex="0">Download .mid</span>
+                <button type="button" id="pdfLoadBtn" class="cta-primary cta-sm">Load Animation</button>
+              </div>
+            </div>
+            <img id="pdfPreviewImg" class="pdf-preview-img" alt="Annotated PDF detection overlay showing detected staves, barlines, and noteheads">
+          </div>
+        </div>
+
+        <div class="mtab-pane hidden" id="mtab-text">
+          <div class="row-inline">
+            <label for="textKeySelect" class="meta-label">Key</label>
+            <select id="textKeySelect" class="clean-select"></select>
+            <span id="loadSampleAbcBtn" class="mini-link" role="button" tabindex="0">Load G-Major Electone example</span>
+          </div>
+          <label for="abcTextarea" class="sr-only">ABC notation or note letters</label>
+          <textarea id="abcTextarea" class="code-textarea" rows="9" placeholder="Paste ABC notation (K:G, K:D, K:G#m, etc.) OR type letters:
+UK: D5 G4 A4 B4 | C5 D5 F5 G5
+LK: [G3+B3]:2 A3:1 | B3:3
+PK: G2:3 | G2:3
+(Bare notes automatically follow the key signature!)"></textarea>
+          <div class="modal-foot">
+            <button type="button" id="parseTextBtn" class="cta-primary">Transcribe &amp; Load</button>
+          </div>
+        </div>
+
+        <div class="mtab-pane hidden" id="mtab-file">
+          <p class="helper-text">Upload <code>.musicxml</code>, <code>.xml</code>, <code>.mid</code>, or <code>.abc</code> — parsed locally in your browser with exact key signature, tempo, chords, and hands preserved. If there is no pedal track, an Electone Pedalboard bass line is generated automatically.</p>
+          <label class="dropzone" for="scoreFileInput">
+            <input type="file" id="scoreFileInput" accept=".musicxml,.xml,.mid,.midi,.abc,.txt" class="sr-only">
+            <span class="drop-title">Drop or choose a MusicXML, MIDI, or ABC file</span>
+            <span class="drop-sub">100% offline &amp; private</span>
+          </label>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Key Signature & Transpose Modal -->
+  <div class="modal-backdrop hidden" id="keyModal" role="dialog" aria-modal="true" aria-labelledby="keyModalTitle">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <div>
+          <h2 id="keyModalTitle">Key Signature &amp; Transpose</h2>
+          <p class="modal-sub">Updates staff, ABCDEFG notes, and keyboard scale dots</p>
+        </div>
+        <span class="modal-close" id="closeKeyModalBtn" role="button" tabindex="0" aria-label="Close">✕</span>
+      </div>
+      <div class="modal-body stack">
+        <label class="field">
+          <span>Target Key</span>
+          <select id="targetKeySelect" class="clean-select"></select>
+        </label>
+        <div id="targetKeyDetail" class="key-preview"></div>
+        <label class="field">
+          <span>Behavior</span>
+          <select id="keyTransformMode" class="clean-select">
+            <option value="resign">Apply key signature to existing letters (e.g. F → F♯)</option>
+            <option value="transpose">Transpose pitch smoothly into target key</option>
+          </select>
+        </label>
+        <button type="button" id="applyKeyChangeBtn" class="cta-primary">Apply</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastRegion" class="toast-region" aria-live="polite"></div>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

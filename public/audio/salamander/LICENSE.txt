@@ -1,0 +1,6 @@
+Salamander Grand Piano V3 (Yamaha C5) MP3 subset
+Recorded by Alexander Holm.
+Licensed under Creative Commons Attribution 3.0 (CC-BY 3.0):
+https://creativecommons.org/licenses/by/3.0/
+MP3 web distribution sourced from Tone.js audio assets:
+https://github.com/Tonejs/audio/tree/master/salamander

@@ -1,0 +1,507 @@
+/**
+ * Concert-Hall Web Audio Engine — Real Sampled Yamaha C5 Grand Piano (Salamander Grand, CC-BY 3.0)
+ * Loads 30 locally-served stereo acoustic grand piano samples across A0–C8
+ * (sampled every minor 3rd so pitch shifting is at most ±1 semitone!), with:
+ *   - Authentic stereo keyboard panning (bass left -> treble right)
+ *   - Velocity-sensitive felt/brightness dynamic filter
+ *   - Warm concert-hall early-reflection convolution reverb
+ *   - Natural piano damper release curve (zero robotic cutoff!)
+ *   - Distinct Electone voices: Concert Grand, Grand + Strings, Drawbar Organ, Strings, Pedal Bass
+ */
+
+import { midiToFreq } from './musicTheory.js';
+
+const SALAMANDER_SAMPLES = [
+  [21, 'A0'],  [24, 'C1'],  [27, 'Ds1'], [30, 'Fs1'],
+  [33, 'A1'],  [36, 'C2'],  [39, 'Ds2'], [42, 'Fs2'],
+  [45, 'A2'],  [48, 'C3'],  [51, 'Ds3'], [54, 'Fs3'],
+  [57, 'A3'],  [60, 'C4'],  [63, 'Ds4'], [66, 'Fs4'],
+  [69, 'A4'],  [72, 'C5'],  [75, 'Ds5'], [78, 'Fs5'],
+  [81, 'A5'],  [84, 'C6'],  [87, 'Ds6'], [90, 'Fs6'],
+  [93, 'A6'],  [96, 'C7'],  [99, 'Ds7'], [102, 'Fs7'],
+  [105, 'A7'], [108, 'C8'],
+];
+
+// Prioritize central playing octaves first so playback sounds grand almost immediately
+const LOAD_ORDER = [...SALAMANDER_SAMPLES].sort((a, b) => Math.abs(a[0] - 64) - Math.abs(b[0] - 64));
+
+export class PianoAudioEngine {
+  constructor() {
+    this.ctx = null;
+    this.masterGain = null;
+    this.dryGain = null;
+    this.wetGain = null;
+    this.convolver = null;
+    this.activeVoices = new Map();
+    this.buffers = new Map(); // midi -> AudioBuffer
+    this.samplesPromise = null;
+    this.samplesReady = false;
+    this.loadedCount = 0;
+
+    this.volume = 0.78;
+    this.muted = false;
+    this.instrument = 'electone'; // 'electone' | 'piano'
+    this.upperVoice = 'grand';    // 'grand' | 'stagea' | 'organ' | 'strings'
+    this.onSamplesProgress = null;
+  }
+
+  setInstrument(mode) {
+    this.instrument = mode === 'piano' ? 'piano' : 'electone';
+    if (this.wetGain && this.ctx) {
+      // Slightly lusher concert hall bloom in Piano mode
+      this.wetGain.gain.setTargetAtTime(this.instrument === 'piano' ? 0.34 : 0.28, this.ctx.currentTime, 0.08);
+    }
+  }
+
+  setUpperVoice(voice) {
+    if (['grand', 'stagea', 'organ', 'strings'].includes(voice)) {
+      this.upperVoice = voice;
+    }
+  }
+
+  ensureContext() {
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      this.ctx = new AudioCtx();
+
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = this.muted ? 0 : this.volume;
+
+      // Gentle transparent mastering compressor so thick chords bloom warmly without clipping
+      const comp = this.ctx.createDynamicsCompressor();
+      comp.threshold.value = -11;
+      comp.knee.value = 22;
+      comp.ratio.value = 2.6;
+      comp.attack.value = 0.008;
+      comp.release.value = 0.22;
+
+      // Subtle warm soundboard EQ shelf
+      const warmShelf = this.ctx.createBiquadFilter();
+      warmShelf.type = 'lowshelf';
+      warmShelf.frequency.value = 180;
+      warmShelf.gain.value = 2.2;
+
+      this.dryGain = this.ctx.createGain();
+      this.dryGain.gain.value = 0.86;
+
+      this.wetGain = this.ctx.createGain();
+      this.wetGain.gain.value = this.instrument === 'piano' ? 0.34 : 0.28;
+
+      this.convolver = this.ctx.createConvolver();
+      this.convolver.buffer = this._createConcertHallIR(2.35, 2.45);
+
+      this.dryGain.connect(warmShelf);
+      this.convolver.connect(this.wetGain);
+      this.wetGain.connect(warmShelf);
+      warmShelf.connect(comp);
+      comp.connect(this.masterGain);
+      this.masterGain.connect(this.ctx.destination);
+
+      this.preloadSamples();
+    }
+
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    return this.ctx;
+  }
+
+  preloadSamples() {
+    if (this.samplesPromise || !this.ctx) return this.samplesPromise;
+    const ctx = this.ctx;
+
+    this.samplesPromise = Promise.all(
+      LOAD_ORDER.map(async ([midi, name]) => {
+        try {
+          const res = await fetch(`./audio/salamander/${name}.mp3`);
+          if (!res.ok) return;
+          const arr = await res.arrayBuffer();
+          const buf = await ctx.decodeAudioData(arr);
+          this.buffers.set(midi, buf);
+          this.loadedCount += 1;
+          if (this.onSamplesProgress) {
+            this.onSamplesProgress(this.loadedCount, SALAMANDER_SAMPLES.length);
+          }
+        } catch {
+          // Graceful fallback if one sample fails to fetch
+        }
+      })
+    ).then(() => {
+      this.samplesReady = this.buffers.size >= 8;
+    });
+    return this.samplesPromise;
+  }
+
+  /**
+   * Generates a silky, warm classical recital-hall impulse response
+   * with discrete early reflections and a smooth low-passed decay tail.
+   */
+  _createConcertHallIR(durationSec, decay) {
+    const rate = this.ctx.sampleRate;
+    const length = Math.floor(rate * durationSec);
+    const buffer = this.ctx.createBuffer(2, length, rate);
+
+    const earlyDelaysMs = [11, 18, 26, 37, 49, 64];
+    for (let ch = 0; ch < 2; ch += 1) {
+      const data = buffer.getChannelData(ch);
+      let lp = 0;
+      for (let i = 0; i < length; i += 1) {
+        const t = i / length;
+        const env = Math.pow(1 - t, decay) * (1 - Math.exp(-i / (rate * 0.015)));
+        const white = Math.random() * 2 - 1;
+        // One-pole lowpass darkening makes hall reverb velvety instead of metallic/hissy
+        const alpha = 0.24 - 0.14 * t;
+        lp += alpha * (white - lp);
+        data[i] = lp * env * 0.72;
+      }
+      // Subtle stereo early reflections (offset slightly between L & R ears)
+      earlyDelaysMs.forEach((ms, idx) => {
+        const pos = Math.floor(((ms + (ch === 1 ? 3.2 : 0)) / 1000) * rate);
+        if (pos < length) {
+          data[pos] += (0.28 / (idx + 1.3)) * (idx % 2 === 0 ? 1 : -1);
+        }
+      });
+    }
+    return buffer;
+  }
+
+  _findNearestSample(midi) {
+    if (this.buffers.size === 0) return null;
+    let bestMidi = null;
+    let bestDist = Infinity;
+    for (const keyMidi of this.buffers.keys()) {
+      const d = Math.abs(keyMidi - midi);
+      if (d < bestDist) {
+        bestDist = d;
+        bestMidi = keyMidi;
+      }
+    }
+    return bestMidi !== null ? { sampleMidi: bestMidi, buffer: this.buffers.get(bestMidi) } : null;
+  }
+
+  _createPanNode(ctx, midi) {
+    if (!ctx.createStereoPanner) return null;
+    const pan = ctx.createStereoPanner();
+    // Classic grand piano seated perspective: A0 slightly left, C4 center, C8 slightly right
+    const norm = (midi - 60) / 48;
+    pan.pan.value = Math.max(-0.48, Math.min(0.48, norm * 0.44));
+    return pan;
+  }
+
+  setVolume(val) {
+    this.volume = Math.max(0, Math.min(1, Number(val) || 0));
+    if (this.masterGain && !this.muted) {
+      this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.02);
+    }
+  }
+
+  setMuted(muted) {
+    this.muted = Boolean(muted);
+    if (this.masterGain) {
+      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, 0.02);
+    }
+  }
+
+  playNote(midi, { durationSec = null, velocity = 0.76, voiceKey = null, tier = 'upper' } = {}) {
+    const ctx = this.ensureContext();
+    const now = ctx.currentTime;
+
+    if (voiceKey && this.activeVoices.has(voiceKey)) {
+      this.activeVoices.get(voiceKey).stop(now);
+      this.activeVoices.delete(voiceKey);
+    }
+
+    let voice;
+    const hasSample = this.buffers.size > 0;
+
+    if (this.instrument === 'piano') {
+      voice = hasSample
+        ? this._playSampledGrand(ctx, now, midi, velocity, { mellow: tier !== 'upper', releaseSec: 0.42 })
+        : this._synthWarmFallback(ctx, now, midi, velocity);
+    } else if (tier === 'pedal') {
+      voice = hasSample
+        ? this._playSampledPedal(ctx, now, midi, velocity)
+        : this._synthPedalFallback(ctx, now, midi, velocity);
+    } else if (tier === 'lower') {
+      voice = hasSample
+        ? this._playSampledGrand(ctx, now, midi, velocity * 0.86, { mellow: true, releaseSec: 0.36 })
+        : this._synthWarmFallback(ctx, now, midi, velocity * 0.75);
+    } else if (this.upperVoice === 'organ') {
+      voice = this._synthElectoneOrgan(ctx, now, midi, velocity);
+    } else if (this.upperVoice === 'strings') {
+      voice = this._synthLushStrings(ctx, now, midi, velocity);
+    } else if (this.upperVoice === 'stagea') {
+      voice = hasSample
+        ? this._playGrandWithStrings(ctx, now, midi, velocity)
+        : this._synthWarmFallback(ctx, now, midi, velocity);
+    } else {
+      // Default: pure real stereo Concert Grand (Salamander Yamaha C5)!
+      voice = hasSample
+        ? this._playSampledGrand(ctx, now, midi, velocity, { mellow: false, releaseSec: 0.46 })
+        : this._synthWarmFallback(ctx, now, midi, velocity);
+    }
+
+    if (durationSec !== null && durationSec !== undefined) {
+      // Slight natural legato overlap gives classical phrasing a warm human singing feel
+      const holdSec = Math.max(0.14, durationSec + (tier === 'upper' ? 0.09 : 0.06));
+      voice.stop(now + holdSec);
+    } else if (voiceKey) {
+      this.activeVoices.set(voiceKey, voice);
+    }
+    return voice;
+  }
+
+  _playSampledGrand(ctx, now, midi, velocity, { mellow = false, releaseSec = 0.44 } = {}) {
+    const nearest = this._findNearestSample(midi);
+    const src = ctx.createBufferSource();
+    src.buffer = nearest.buffer;
+    src.playbackRate.value = Math.pow(2, (midi - nearest.sampleMidi) / 12);
+
+    // Velocity-sensitive tone color: softer playing sounds warm & velvety; louder playing rings bright!
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    const baseCut = mellow ? 1850 + velocity * 2600 : 2800 + velocity * 8500;
+    const pitchLift = Math.max(0, (midi - 48) * 65);
+    filter.frequency.setValueAtTime(Math.min(18000, baseCut + pitchLift), now);
+    filter.Q.value = 0.5;
+
+    const gainNode = ctx.createGain();
+    const amp = Math.min(1.15, (mellow ? 0.52 : 0.72) + velocity * (mellow ? 0.34 : 0.48));
+    // Slight natural velocity curve
+    const curvedAmp = Math.pow(amp, 1.12);
+    gainNode.gain.setValueAtTime(curvedAmp, now);
+
+    const pan = this._createPanNode(ctx, midi);
+
+    src.connect(filter);
+    filter.connect(gainNode);
+    if (pan) {
+      gainNode.connect(pan);
+      pan.connect(this.dryGain);
+      pan.connect(this.convolver);
+    } else {
+      gainNode.connect(this.dryGain);
+      gainNode.connect(this.convolver);
+    }
+
+    src.start(now);
+
+    let stopped = false;
+    return {
+      stop: (when = ctx.currentTime) => {
+        if (stopped) return;
+        stopped = true;
+        const t = Math.max(ctx.currentTime, when);
+        try {
+          // Smooth exponential damper fade (never clicks or clips abruptly!)
+          gainNode.gain.cancelScheduledValues(t);
+          gainNode.gain.setValueAtTime(Math.max(0.0005, curvedAmp * 0.9), t);
+          gainNode.gain.exponentialRampToValueAtTime(0.0001, t + releaseSec);
+          src.stop(t + releaseSec + 0.04);
+        } catch {
+          // Ignore already stopped source
+        }
+      },
+    };
+  }
+
+  _playGrandWithStrings(ctx, now, midi, velocity) {
+    const piano = this._playSampledGrand(ctx, now, midi, velocity, { mellow: false, releaseSec: 0.46 });
+    const strings = this._synthLushStrings(ctx, now, midi, velocity * 0.34);
+    return {
+      stop: (when) => {
+        piano.stop(when);
+        strings.stop(when);
+      },
+    };
+  }
+
+  _playSampledPedal(ctx, now, midi, velocity) {
+    const grandBass = this._playSampledGrand(ctx, now, midi, velocity * 0.85, { mellow: true, releaseSec: 0.38 });
+    const freq = midiToFreq(midi);
+    const sub = ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(freq * 0.5, now); // Subtle warm 16' pedal organ depth
+    const sg = ctx.createGain();
+    sg.gain.setValueAtTime(0.0001, now);
+    sg.gain.linearRampToValueAtTime(0.14 * velocity, now + 0.025);
+    sg.gain.exponentialRampToValueAtTime(0.08 * velocity, now + 0.4);
+    sub.connect(sg);
+    sg.connect(this.dryGain);
+    sub.start(now);
+
+    let stopped = false;
+    return {
+      stop: (when = ctx.currentTime) => {
+        if (stopped) return;
+        stopped = true;
+        grandBass.stop(when);
+        const t = Math.max(ctx.currentTime, when);
+        try {
+          sg.gain.cancelScheduledValues(t);
+          sg.gain.setValueAtTime(Math.max(0.0005, sg.gain.value), t);
+          sg.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
+          sub.stop(t + 0.28);
+        } catch {
+          // Ignore
+        }
+      },
+    };
+  }
+
+  _synthLushStrings(ctx, now, midi, velocity) {
+    const freq = midiToFreq(midi);
+    const gain = ctx.createGain();
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(Math.min(4200, freq * 3.4), now);
+
+    const peak = Math.min(0.24, 0.08 + velocity * 0.14);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.12);
+
+    const o1 = ctx.createOscillator();
+    o1.type = 'sawtooth';
+    o1.frequency.setValueAtTime(freq * 0.996, now);
+    const o2 = ctx.createOscillator();
+    o2.type = 'sawtooth';
+    o2.frequency.setValueAtTime(freq * 1.004, now);
+
+    o1.connect(filter);
+    o2.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.convolver);
+    gain.connect(this.dryGain);
+
+    o1.start(now);
+    o2.start(now);
+    let stopped = false;
+    return {
+      stop: (when = ctx.currentTime) => {
+        if (stopped) return;
+        stopped = true;
+        const t = Math.max(ctx.currentTime, when);
+        try {
+          gain.gain.cancelScheduledValues(t);
+          gain.gain.setValueAtTime(Math.max(0.0004, gain.gain.value), t);
+          gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.36);
+          o1.stop(t + 0.4);
+          o2.stop(t + 0.4);
+        } catch {
+          // Ignore
+        }
+      },
+    };
+  }
+
+  _synthElectoneOrgan(ctx, now, midi, velocity) {
+    const freq = midiToFreq(midi);
+    const gain = ctx.createGain();
+    const peak = Math.min(0.24, 0.11 + velocity * 0.12);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.015);
+
+    const ratios = [0.5, 1, 2, 3];
+    const weights = [0.22, 0.5, 0.24, 0.08];
+    const oscs = ratios.map((r, i) => {
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(freq * r, now);
+      const g = ctx.createGain();
+      g.gain.value = weights[i];
+      o.connect(g);
+      g.connect(gain);
+      o.start(now);
+      return o;
+    });
+    gain.connect(this.dryGain);
+    gain.connect(this.convolver);
+    let stopped = false;
+    return {
+      stop: (when = ctx.currentTime) => {
+        if (stopped) return;
+        stopped = true;
+        const t = Math.max(ctx.currentTime, when);
+        try {
+          gain.gain.cancelScheduledValues(t);
+          gain.gain.setValueAtTime(Math.max(0.0004, gain.gain.value), t);
+          gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
+          oscs.forEach((o) => o.stop(t + 0.14));
+        } catch {
+          // Ignore
+        }
+      },
+    };
+  }
+
+  _synthWarmFallback(ctx, now, midi, velocity) {
+    const freq = midiToFreq(midi);
+    const gain = ctx.createGain();
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(Math.min(4800, freq * 4), now);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(400, freq * 1.8), now + 0.6);
+
+    const peak = 0.2 * velocity;
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0005, now + 1.8);
+
+    const o = ctx.createOscillator();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(freq, now);
+    o.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.dryGain);
+    gain.connect(this.convolver);
+    o.start(now);
+    let stopped = false;
+    return {
+      stop: (when = ctx.currentTime) => {
+        if (stopped) return;
+        stopped = true;
+        const t = Math.max(ctx.currentTime, when);
+        try {
+          gain.gain.cancelScheduledValues(t);
+          gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
+          o.stop(t + 0.28);
+        } catch {
+          // Ignore
+        }
+      },
+    };
+  }
+
+  _synthPedalFallback(ctx, now, midi, velocity) {
+    return this._synthWarmFallback(ctx, now, midi, velocity * 0.9);
+  }
+
+  noteOff(voiceKey) {
+    if (!this.ctx || !this.activeVoices.has(voiceKey)) return;
+    this.activeVoices.get(voiceKey).stop(this.ctx.currentTime);
+    this.activeVoices.delete(voiceKey);
+  }
+
+  stopAll() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    for (const v of this.activeVoices.values()) v.stop(now);
+    this.activeVoices.clear();
+  }
+
+  playMetronomeClick(isAccent = false) {
+    const ctx = this.ensureContext();
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(isAccent ? 1280 : 880, now);
+    osc.frequency.exponentialRampToValueAtTime(isAccent ? 640 : 440, now + 0.03);
+    gain.gain.setValueAtTime(isAccent ? 0.14 : 0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.04);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.045);
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "keyflow-piano",
+  "version": "2.0.0",
+  "description": "Key-signature-aware Electone & Piano tutor with ABCDEFG transcription, falling notes, and animated hand/foot fingering guides",
+  "type": "module",
+  "scripts": {
+    "start": "node server/server.mjs"
+  },
+  "dependencies": {
+    "vexflow": "^5.12.0"
+  }
+}
