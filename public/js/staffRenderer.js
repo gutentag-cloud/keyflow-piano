@@ -129,23 +129,59 @@ export class GrandStaffRenderer {
       : (VF_MAJOR_KEYS[String(score.keyFifths)] || 'C');
     const timeStr = `${score.beatsPerMeasure}/${score.beatType}`;
 
-    // Scale gently larger so notes & Bravura glyphs look big, lush, and easy to read!
-    const scale = isElectone ? 0.84 : 0.98;
-    const staffY = isElectone
-      ? { upper: 52, lower: 158, pedal: 260 }
-      : { upper: 54, lower: 166, pedal: 166 };
-    this.tierY = staffY;
-    const logicalH = isElectone ? 372 : 306;
+    // Dynamically size vertical lanes from actual score pitch extremes so high
+    // ledger lines (e.g. F𝄪7 / G♯7), low notes (B0 / D♯1), beams, tuplets, and
+    // form markings NEVER clip or collide with adjacent staves.
+    let maxTrebleAboveF5 = 0; // diatonic steps above F5
+    let maxTrebleBelowE4 = 0; // diatonic steps below E4
+    let maxBassAboveA3 = 0;   // diatonic steps above A3
+    let maxBassBelowG2 = 0;   // diatonic steps below G2
+    for (const n of score.notes) {
+      if (!isElectone && n.tier === 'pedal') continue;
+      if (n.tier === 'upper') {
+        maxTrebleAboveF5 = Math.max(maxTrebleAboveF5, n.diatonicIndex - 38); // F5 = 5*7+3 = 38
+        maxTrebleBelowE4 = Math.max(maxTrebleBelowE4, 30 - n.diatonicIndex); // E4 = 4*7+2 = 30
+      } else {
+        maxBassAboveA3 = Math.max(maxBassAboveA3, n.diatonicIndex - 26); // A3 = 3*7+5 = 26
+        maxBassBelowG2 = Math.max(maxBassBelowG2, 18 - n.diatonicIndex); // G2 = 2*7+4 = 18
+      }
+    }
 
-    // Pre-compute smart measure widths so dense 16th-note bars breathe beautifully!
+    const trebleTopClear = Math.max(24, maxTrebleAboveF5 * 5 + (this.showNoteLabels || this.showFingers ? 28 : 12));
+    const upperStaveY = (score.dsAlCoda ? 22 : 8) + trebleTopClear;
+    const trebleToBassGap = Math.max(
+      isElectone ? 96 : 112,
+      (isElectone ? 84 : 92) + Math.min(isElectone ? 30 : 44, maxTrebleBelowE4 * 4.5) + Math.min(isElectone ? 26 : 36, maxBassAboveA3 * 4)
+    );
+    const lowerStaveY = upperStaveY + trebleToBassGap;
+    const pedalStaveY = lowerStaveY + Math.max(96, 80 + Math.min(34, maxBassBelowG2 * 3.8));
+    const bottomPad = Math.max(46, 34 + maxBassBelowG2 * 4.5 + (this.showNoteLabels || this.showFingers ? 24 : 10));
+
+    const staffY = { upper: upperStaveY, lower: lowerStaveY, pedal: pedalStaveY };
+    this.tierY = staffY;
+    const logicalH = (isElectone ? pedalStaveY : lowerStaveY) + 40 + bottomPad;
+    // Fit entire staff vertically inside the 344px split pane so Piano & Electone PK never clip!
+    const scale = isElectone
+      ? Math.max(0.54, Math.min(0.82, 326 / logicalH))
+      : Math.max(0.68, Math.min(0.98, 326 / logicalH));
+    this.renderScale = scale;
+
+    // Smart per-measure widths based on max concurrent voice density, accidentals,
+    // and label width — prevents dense sextuplets (e.g. Bar 48) from overflowing barlines!
     const keyHeaderExtra = 84 + Math.abs(score.keyFifths) * 14 + 34;
     const mWidths = [];
     for (let m = 0; m < score.totalMeasures; m += 1) {
       const mNotes = score.notes.filter(
         (n) => n.measureIndex === m && (isElectone || n.tier !== 'pedal')
       );
-      const uniqueBeats = new Set(mNotes.map((n) => `${n.tier}:${Math.round(n.startBeat * 100)}`)).size;
-      const baseW = Math.max(210, Math.min(460, 90 + uniqueBeats * (score.beatsPerMeasure >= 4 ? 26 : 30)));
+      const upperEvents = new Set(mNotes.filter((n) => n.tier === 'upper').map((n) => Math.round(n.startBeat * 100))).size;
+      const lowerEvents = new Set(mNotes.filter((n) => n.tier === 'lower').map((n) => Math.round(n.startBeat * 100))).size;
+      const pedalEvents = isElectone ? new Set(mNotes.filter((n) => n.tier === 'pedal').map((n) => Math.round(n.startBeat * 100))).size : 0;
+      const maxEvents = Math.max(1, upperEvents, lowerEvents, pedalEvents);
+      const doubleAccs = mNotes.filter((n) => n.writtenAccidental === 2 || n.writtenAccidental === -2).length;
+      const singleAccs = mNotes.filter((n) => n.writtenAccidental === 1 || n.writtenAccidental === -1 || n.writtenAccidental === 0).length;
+      const labelExtra = (this.showNoteLabels || this.showFingers) && maxEvents >= 10 ? maxEvents * 7 : 0;
+      const baseW = Math.max(220, Math.min(1180, 108 + maxEvents * 24 + labelExtra + doubleAccs * 14 + singleAccs * 5));
       mWidths.push(m === 0 ? baseW + keyHeaderExtra : baseW);
     }
 
@@ -165,7 +201,7 @@ export class GrandStaffRenderer {
       this.svgHeight = logicalH;
     }
 
-    const { Stave, StaveNote, Voice, Formatter, Beam, Accidental, Dot, StaveConnector, Annotation } = VF;
+    const { Stave, Formatter, StaveConnector } = VF;
 
     let curX = leftMargin;
 
@@ -331,7 +367,7 @@ export class GrandStaffRenderer {
 
       const noteStartX = upperStave.getNoteStartX();
       const noteEndX = upperStave.getNoteEndX();
-      const formatW = Math.max(70, noteEndX - noteStartX - 18);
+      const formatW = Math.max(70, noteEndX - noteStartX - 28);
 
       const formatter = new Formatter();
       voices.forEach((v) => formatter.joinVoices([v]));
@@ -341,7 +377,7 @@ export class GrandStaffRenderer {
       builtLower.voice.draw(ctx, lowerStave);
       if (builtPedal && pedalStave) builtPedal.voice.draw(ctx, pedalStave);
 
-      // Draw authentic beamed eighth/sixteenth groups!
+      // Draw authentic beamed 8th/16th/32nd/sextuplet groups & real 6-tuplet brackets!
       [...builtUpper.beams, ...builtLower.beams, ...(builtPedal ? builtPedal.beams : [])].forEach((beam) => {
         try {
           beam.setContext(ctx).draw();
@@ -349,6 +385,20 @@ export class GrandStaffRenderer {
           // Ignore edge-case single-note beams
         }
       });
+      [...builtUpper.tuplets, ...builtLower.tuplets, ...(builtPedal ? builtPedal.tuplets : [])].forEach((tuplet) => {
+        try {
+          tuplet.setContext(ctx).draw();
+        } catch {
+          // Ignore edge-case tuplet draw errors
+        }
+      });
+
+      // Draw note letters & fingering numbers strictly OUTSIDE all stems, beams, ledger lines & tuplets!
+      if ((this.showNoteLabels || this.showFingers) && this.svgEl) {
+        this._drawTierLabels(builtUpper.mappings, upperStave, 'upper');
+        this._drawTierLabels(builtLower.mappings, lowerStave, 'lower');
+        if (builtPedal && pedalStave) this._drawTierLabels(builtPedal.mappings, pedalStave, 'pedal');
+      }
 
       // Attach click handlers, note IDs, and exact beat-to-X tracking for the playhead!
       this.measureBounds.push({
@@ -446,11 +496,84 @@ export class GrandStaffRenderer {
     }
   }
 
+  _drawTierLabels(mappings, stave, tier) {
+    if (!mappings.length || !this.svgEl) return;
+    const isUpper = tier === 'upper';
+    const staveTopY = stave.getYForLine(0);
+    const staveBotY = stave.getYForLine(4);
+
+    // Compute clear per-beam-group bounding lane so labels flow smoothly
+    // strictly OUTSIDE beams, stems, ledger lines, and tuplet brackets!
+    const groupTop = new Map();
+    const groupBot = new Map();
+    for (const m of mappings) {
+      const ys = m.vfNote.getYs();
+      let topY = Math.min(staveTopY, ...ys) - 8;
+      let botY = Math.max(staveBotY, ...ys) + 8;
+      try {
+        const ext = m.vfNote.getStemExtents();
+        if (Number.isFinite(ext.topY)) topY = Math.min(topY, ext.topY);
+        if (Number.isFinite(ext.baseY)) botY = Math.max(botY, ext.baseY);
+      } catch {
+        // Fallback to notehead Ys
+      }
+      const beamExtra = m.vfNote.getDuration() === '32' ? 24 : m.vfNote.getDuration() === '16' ? 18 : 12;
+      const tupExtra = m.inTuplet ? 16 : 0;
+      const stemDir = m.vfNote.getStemDirection();
+      if (stemDir >= 0) topY -= beamExtra + (isUpper ? tupExtra : 0);
+      else botY += beamExtra + (!isUpper ? tupExtra : 0);
+      if (m.inTuplet && isUpper) topY -= 12;
+      if (m.inTuplet && !isUpper) botY += 12;
+
+      const gk = m.beamGroupKey;
+      groupTop.set(gk, Math.min(groupTop.has(gk) ? groupTop.get(gk) : Infinity, topY));
+      groupBot.set(gk, Math.max(groupBot.has(gk) ? groupBot.get(gk) : -Infinity, botY));
+    }
+
+    for (const m of mappings) {
+      const cx = m.vfNote.getAbsoluteX() + 5.5;
+      if (!Number.isFinite(cx)) continue;
+      const gk = m.beamGroupKey;
+      const baseTopY = Math.max(isUpper ? 34 : 18, groupTop.get(gk) - 5);
+      const baseBotY = Math.min(this.svgHeight - 16, groupBot.get(gk) + 11);
+
+      if (this.showNoteLabels) {
+        const lbl = m.sourceNotes.length >= 2
+          ? `${formatNoteLabel(m.sourceNotes[0], { showOctave: this.showOctaves, notationStyle: this.notationStyle })}+`
+          : formatNoteLabel(m.sourceNotes[0], { showOctave: this.showOctaves, notationStyle: this.notationStyle });
+        const el = document.createElementNS(SVG_NS, 'text');
+        el.setAttribute('x', String(cx));
+        el.setAttribute('y', String(isUpper ? baseTopY : baseBotY));
+        el.setAttribute('class', 'vf-note-label');
+        el.textContent = lbl;
+        this.svgEl.appendChild(el);
+      }
+      if (this.showFingers && m.sourceNotes[0]?.finger) {
+        const fTxt = tier === 'pedal'
+          ? (m.sourceNotes[0].finger === 'heel' ? 'H' : 'T')
+          : m.sourceNotes.map((n) => n.finger).filter(Boolean).join('');
+        if (fTxt) {
+          const fy = isUpper
+            ? (this.showNoteLabels ? baseTopY - 10.5 : baseTopY)
+            : (this.showNoteLabels ? baseBotY + 11 : baseBotY);
+          const el = document.createElementNS(SVG_NS, 'text');
+          el.setAttribute('x', String(cx));
+          el.setAttribute('y', String(Math.max(24, Math.min(this.svgHeight - 6, fy))));
+          el.setAttribute('class', `vf-finger-label vf-finger-${tier}`);
+          el.textContent = fTxt;
+          this.svgEl.appendChild(el);
+        }
+      }
+    }
+  }
+
   _buildMeasureVoice(VF, tierNotes, clef, tier, barStartBeat, beatsPerMeasure, beatType) {
-    const { StaveNote, Voice, Beam, Accidental, Dot, Annotation } = VF;
+    const { StaveNote, Voice, Beam, Accidental, Dot, Tuplet, Fraction } = VF;
     const vfNotes = [];
     const mappings = [];
-    const beamableNotes = [];
+    const beams = [];
+    const tuplets = [];
+    const regularBeamNotes = [];
 
     // Group simultaneous chord tones within 0.04 beats
     const sorted = [...tierNotes].sort((a, b) => a.startBeat - b.startBeat || a.midi - b.midi);
@@ -468,18 +591,16 @@ export class GrandStaffRenderer {
     const barEnd = barStartBeat + beatsPerMeasure;
 
     if (!groups.length) {
-      // Full-bar rest
       const restDur = beatsPerMeasure === 3 ? 'hr' : beatsPerMeasure === 2 ? 'hr' : 'wr';
       const rn = new StaveNote({ clef, keys: [clef === 'bass' ? 'd/3' : 'b/4'], duration: restDur });
-      if (beatsPerMeasure === 3) {
-        Dot.buildAndAttach([rn], { all: true });
-      }
+      if (beatsPerMeasure === 3) Dot.buildAndAttach([rn], { all: true });
       vfNotes.push(rn);
     } else {
-      for (let gi = 0; gi < groups.length; gi += 1) {
+      let gi = 0;
+      while (gi < groups.length) {
         const g = groups[gi];
-        // Fill leading rest gap cleanly
-        if (g.beat > cursor + 0.2) {
+        // Fill leading/internal rest gap cleanly
+        if (g.beat > cursor + 0.18) {
           for (const rr of splitBeatsIntoRests(g.beat - cursor)) {
             const rest = new StaveNote({
               clef,
@@ -492,9 +613,63 @@ export class GrandStaffRenderer {
           }
         }
 
-        // Prevent overflowing measure duration if adjacent voices overlap slightly
+        // Detect true 6:4 sextuplets (6 consecutive ~1/6-beat notes starting on a beat boundary!)
+        const isOnBeat = Math.abs((g.beat - barStartBeat) - Math.round(g.beat - barStartBeat)) < 0.035;
+        let isSextuplet = isOnBeat && gi + 5 < groups.length;
+        if (isSextuplet) {
+          for (let k = 0; k < 6; k += 1) {
+            const tk = groups[gi + k];
+            const expected = g.beat + k / 6;
+            if (Math.abs(tk.beat - expected) > 0.03 || Math.abs(tk.notes[0].durationBeats - 1 / 6) > 0.035) {
+              isSextuplet = false;
+              break;
+            }
+          }
+        }
+
+        if (isSextuplet) {
+          const tNotes = [];
+          const bKey = `tup-${Math.round(g.beat * 100)}`;
+          for (let k = 0; k < 6; k += 1) {
+            const tk = groups[gi + k];
+            const keys = tk.notes.map(noteToVexKey);
+            const sn = new StaveNote({ clef, keys, duration: '16', autoStem: true });
+            tk.notes.forEach((n, idx) => {
+              if (n.writtenAccidental !== null && n.writtenAccidental !== undefined) {
+                const sym = n.writtenAccidental === 0 ? 'n' : alterToAscii(n.writtenAccidental);
+                if (sym) sn.addModifier(new Accidental(sym), idx);
+              }
+            });
+            vfNotes.push(sn);
+            tNotes.push(sn);
+            mappings.push({ vfNote: sn, sourceNotes: tk.notes, beat: tk.beat, beamGroupKey: bKey, inTuplet: true });
+          }
+          let beamDir = tier === 'upper' ? 1 : -1;
+          try {
+            const beam = new Beam(tNotes);
+            if (typeof beam.getStemDirection === 'function') beamDir = beam.getStemDirection();
+            beams.push(beam);
+          } catch {
+            // Skip malformed beam
+          }
+          // Render clean engraved "6" (never "6:4") anchored on the beam side
+          // so ascending high-ledger sextuplets (e.g. Bar 48 Beat 4) never collide with note labels!
+          const tup = new Tuplet(tNotes, {
+            numNotes: 6,
+            notesOccupied: 4,
+            ratioed: false,
+            bracketed: false,
+          });
+          tup.setTupletLocation(beamDir < 0 ? Tuplet.LOCATION_BOTTOM : Tuplet.LOCATION_TOP);
+          tuplets.push(tup);
+          cursor = g.beat + 1;
+          gi += 6;
+          continue;
+        }
+
+        // Standard note/chord event
         const nextBeat = gi + 1 < groups.length ? groups[gi + 1].beat : barEnd;
-        const maxAvail = Math.max(0.25, Math.min(barEnd - g.beat, nextBeat - g.beat));
+        const maxAvail = Math.max(0.125, Math.min(barEnd - g.beat, nextBeat - g.beat));
         const rawDur = Math.min(g.notes[0].durationBeats, maxAvail);
         const q = quantizeDuration(rawDur);
 
@@ -502,7 +677,6 @@ export class GrandStaffRenderer {
         const sn = new StaveNote({ clef, keys, duration: q.dur, autoStem: true });
         if (q.dot) Dot.buildAndAttach([sn], { all: true });
 
-        // Attach written measure accidentals (sharps / flats / naturals)
         g.notes.forEach((n, idx) => {
           if (n.writtenAccidental !== null && n.writtenAccidental !== undefined) {
             const sym = n.writtenAccidental === 0 ? 'n' : alterToAscii(n.writtenAccidental);
@@ -510,57 +684,47 @@ export class GrandStaffRenderer {
           }
         });
 
-        // Clean non-overlapping fingering numbers + note letters (kept outside beam zones!)
-        if (this.showNoteLabels) {
-          const lbl = g.notes.length >= 2
-            ? `${formatNoteLabel(g.notes[0], { showOctave: this.showOctaves, notationStyle: this.notationStyle })}+`
-            : formatNoteLabel(g.notes[0], { showOctave: this.showOctaves, notationStyle: this.notationStyle });
-          const lAnn = new Annotation(lbl);
-          lAnn.setFont('monospace', 9, 'bold');
-          lAnn.setVerticalJustification(
-            tier === 'upper' ? Annotation.VerticalJustify.TOP : Annotation.VerticalJustify.BOTTOM
-          );
-          lAnn.setTextLine(tier === 'upper' ? 0 : 1.25);
-          sn.addModifier(lAnn, 0);
-        }
-        if (this.showFingers && g.notes[0].finger) {
-          const fTxt = tier === 'pedal'
-            ? (g.notes[0].finger === 'heel' ? 'H' : 'T')
-            : g.notes.map((n) => n.finger).filter(Boolean).join('');
-          if (fTxt) {
-            const fAnn = new Annotation(fTxt);
-            fAnn.setFont('Arial', 9.5, 'bold');
-            // Put upper fingering cleanly ABOVE the staff (never collides with downward beams!)
-            fAnn.setVerticalJustification(
-              tier === 'upper' ? Annotation.VerticalJustify.TOP : Annotation.VerticalJustify.BOTTOM
-            );
-            fAnn.setTextLine(tier === 'upper' ? (this.showNoteLabels ? 1.2 : 0) : 0);
-            sn.addModifier(fAnn, 0);
-          }
-        }
-
+        const beatIdx = Math.floor((g.beat - barStartBeat) + 0.001);
         vfNotes.push(sn);
-        mappings.push({ vfNote: sn, sourceNotes: g.notes, beat: g.beat });
-        if (q.dur === '8' || q.dur === '16') {
-          beamableNotes.push(sn);
+        mappings.push({ vfNote: sn, sourceNotes: g.notes, beat: g.beat, beamGroupKey: `b-${beatIdx}`, inTuplet: false });
+        if (['8', '16', '32'].includes(q.dur)) {
+          regularBeamNotes.push(sn);
         }
         cursor = Math.max(cursor + q.beats, g.beat + q.beats);
+        gi += 1;
+      }
+
+      // Fill trailing rests cleanly (e.g. Bar 49 F𝄪7 eighth + rests)
+      if (barEnd > cursor + 0.2) {
+        for (const rr of splitBeatsIntoRests(barEnd - cursor)) {
+          const rest = new StaveNote({
+            clef,
+            keys: [clef === 'bass' ? 'd/3' : 'b/4'],
+            duration: `${rr.dur}r`,
+          });
+          if (rr.dot) Dot.buildAndAttach([rest], { all: true });
+          vfNotes.push(rest);
+          cursor += rr.beats;
+        }
       }
     }
 
     const voice = new Voice({ numBeats: beatsPerMeasure, beatValue: beatType }).setStrict(false);
     voice.addTickables(vfNotes);
 
-    let beams = [];
-    try {
-      beams = Beam.generateBeams(vfNotes.filter((n) => !n.isRest() && ['8', '16', '32'].includes(n.getDuration())), {
-        beamRests: false,
-      });
-    } catch {
-      beams = [];
+    if (regularBeamNotes.length >= 2) {
+      try {
+        const autoBeams = Beam.generateBeams(regularBeamNotes, {
+          groups: [new Fraction(1, 4)],
+          beamRests: false,
+        });
+        beams.push(...autoBeams);
+      } catch {
+        // Fallback without custom groups
+      }
     }
 
-    return { voice, beams, mappings };
+    return { voice, beams, tuplets, mappings };
   }
 
   _beatToX(beat) {
@@ -601,7 +765,7 @@ export class GrandStaffRenderer {
     this.lastActiveIds = new Set(activeNoteIds);
 
     // Keep playhead comfortably in view with generous lookahead across long scores
-    const scale = this.instrument === 'electone' ? 0.84 : 0.98;
+    const scale = this.renderScale || (this.instrument === 'electone' ? 0.84 : 0.98);
     const pxX = x * scale;
     const viewW = this.container.clientWidth;
     if (viewW > 0 && (pxX > this.container.scrollLeft + viewW * 0.68 || pxX < this.container.scrollLeft + 48)) {
