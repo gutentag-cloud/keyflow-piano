@@ -110,23 +110,38 @@ export class PianoAudioEngine {
     if (this.samplesPromise || !this.ctx) return this.samplesPromise;
     const ctx = this.ctx;
 
-    this.samplesPromise = Promise.all(
-      LOAD_ORDER.map(async ([midi, name]) => {
+    const fetchOne = async ([midi, name]) => {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
           const res = await fetch(`./audio/salamander/${name}.mp3`);
-          if (!res.ok) return;
-          const arr = await res.arrayBuffer();
-          const buf = await ctx.decodeAudioData(arr);
-          this.buffers.set(midi, buf);
-          this.loadedCount += 1;
-          if (this.onSamplesProgress) {
-            this.onSamplesProgress(this.loadedCount, SALAMANDER_SAMPLES.length);
+          if (res.ok) {
+            const arr = await res.arrayBuffer();
+            const buf = await ctx.decodeAudioData(arr);
+            this.buffers.set(midi, buf);
+            this.loadedCount += 1;
+            if (this.onSamplesProgress) {
+              this.onSamplesProgress(this.loadedCount, SALAMANDER_SAMPLES.length);
+            }
+            return;
           }
         } catch {
-          // Graceful fallback if one sample fails to fetch
+          // Retry once on transient network/CDN error
         }
-      })
-    ).then(() => {
+        if (attempt === 0) await new Promise((r) => setTimeout(r, 250));
+      }
+    };
+
+    // Fetch in small batches to avoid bursting static CDNs like GitHub Pages
+    const queue = [...LOAD_ORDER];
+    const workerCount = 6;
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (queue.length) {
+        const next = queue.shift();
+        if (next) await fetchOne(next);
+      }
+    });
+
+    this.samplesPromise = Promise.all(workers).then(() => {
       this.samplesReady = this.buffers.size >= 8;
     });
     return this.samplesPromise;

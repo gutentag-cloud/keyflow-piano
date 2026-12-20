@@ -1269,10 +1269,9 @@ function bindEvents() {
   window.addEventListener('resize', () => stage.resize());
 }
 
-// Initialize Electone Studio
+// Initialize Electone Studio (CSRF session fetched lazily when running PDF OMR)
 bindEvents();
 syncHandFilterLabels();
 loadScore(BUILTIN_SONGS[0]);
-initSession();
 initWebMidi();
 requestAnimationFrame(animationLoop);
