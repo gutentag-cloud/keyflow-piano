@@ -1107,6 +1107,11 @@ input[type="range"] {
   padding: 16px;
 }
 
+.dropzone.is-dragover {
+  border-color: var(--peach);
+  background: rgba(246, 199, 141, 0.08);
+}
+
 .modal-card {
   width: min(680px, 100%);
   max-height: 90vh;

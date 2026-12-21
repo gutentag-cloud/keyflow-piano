@@ -87,8 +87,8 @@ export class FallingNotesStage {
       if (n.midi > hi) hi = n.midi;
     }
     if (this.instrument === 'electone') {
-      // Electone alignment covers Pedal C2 (36) up through Upper high notes (C8 when needed)
-      this.minMidi = 36;
+      // Allow LK to show low bass octaves cleanly down to C1 when needed; PK remains authentic C2..G3
+      this.minMidi = lo < 36 ? Math.max(24, Math.floor((lo - 1) / 12) * 12) : 36;
       this.maxMidi = Math.max(84, Math.min(108, Math.ceil((hi + 2) / 12) * 12));
     } else {
       this.minMidi = Math.max(21, Math.floor((lo - 2) / 12) * 12);
@@ -808,8 +808,8 @@ export class FallingNotesStage {
         const k = this.keyByMidi.get(midi);
         if (!k) continue;
         ctx.save();
-        ctx.fillStyle = tier === 'pedal' ? 'rgba(52, 211, 153, 0.22)' : 'rgba(251, 191, 36, 0.2)';
-        ctx.fillRect(k.x + k.w * 0.22, wfBot, k.w * 0.56, targetRect.y - wfBot);
+        ctx.fillStyle = tier === 'pedal' ? 'rgba(110, 231, 183, 0.10)' : 'rgba(252, 211, 77, 0.09)';
+        ctx.fillRect(k.x + k.w * 0.34, wfBot, k.w * 0.32, targetRect.y - wfBot);
         ctx.restore();
       }
     }
@@ -821,9 +821,9 @@ export class FallingNotesStage {
     const kbH = rect.h;
     const fifths = this.score?.keyFifths ?? 0;
 
-    // Tier label rail (Electone mode)
+    // Tier label rail (Electone mode — warm velvet plum matching theme)
     if (!isPiano) {
-      ctx.fillStyle = '#0f172a';
+      ctx.fillStyle = '#171229';
       ctx.fillRect(0, kbY, 30, kbH);
       ctx.fillStyle = rect.accent;
       ctx.fillRect(0, kbY + 6, 3, kbH - 12);
@@ -898,12 +898,12 @@ export class FallingNotesStage {
         ctx.restore();
       }
 
-      // Subtle key labels
-      if (this.showKeyLabels && k.w >= 13 && (isPiano || tierName === 'lower' || k.midi % 12 === 0)) {
+      // Subtle key labels (keep octave C markers cleanly on BOTH UK and LK!)
+      if (this.showKeyLabels && k.w >= 11 && (k.midi % 12 === 0 || (isPiano && k.w >= 14))) {
         const spelled = midiToSpelledNote(k.midi, fifths);
-        const txt = formatNoteLabel(spelled, { showOctave: k.midi === 60 || k.midi % 12 === 0, notationStyle: this.notationStyle });
-        ctx.fillStyle = (auto || isUser) ? '#04101d' : k.midi === 60 ? '#0284c7' : '#64748b';
-        ctx.font = `${k.midi === 60 ? '800' : '600'} ${Math.min(10, Math.max(7.5, Math.floor(k.w * 0.4)))}px system-ui, sans-serif`;
+        const txt = formatNoteLabel(spelled, { showOctave: k.midi % 12 === 0, notationStyle: this.notationStyle });
+        ctx.fillStyle = (auto || isUser) ? '#141022' : k.midi === 60 ? '#0891b2' : '#6b7280';
+        ctx.font = `${k.midi === 60 ? '800' : '600'} ${Math.min(10, Math.max(7.2, Math.floor(k.w * 0.42)))}px system-ui, sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'bottom';
         ctx.fillText(txt, k.x + k.w / 2, kbY + kbH - 4);
@@ -962,64 +962,106 @@ export class FallingNotesStage {
 
   _renderPedalboard(ctx, rect, alteredPcs, pulse) {
     const { y, h } = rect;
-    // Wood/slate pedalboard chassis
-    ctx.fillStyle = '#090e1a';
+    // Sleek dark-walnut Electone Stagea pedalboard chassis
+    ctx.fillStyle = '#171226';
     ctx.fillRect(0, y, this.width, h);
 
     // Left rail badge
-    ctx.fillStyle = '#34d399';
+    ctx.fillStyle = '#6ee7b7';
     ctx.fillRect(0, y + 6, 3, h - 12);
     ctx.font = '800 10px ui-monospace, SFMono-Regular, monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('PK', 16, y + h / 2);
 
+    // Track pedalboard right edge so we draw a sleek walnut swell-housing panel instead of dead black slots
+    let pedalStartX = Infinity;
+    let pedalEndX = 0;
+
     // Authentic 20-key Electone Pedalboard span: C2 (36) .. G3 (55)
     const fifths = this.score?.keyFifths ?? 0;
     for (const k of this.keyLayout) {
-      if (k.isBlack) continue;
-      const inRange = k.midi >= 36 && k.midi <= 55;
+      if (k.isBlack || k.midi < 36 || k.midi > 55) continue;
+      pedalStartX = Math.min(pedalStartX, k.x);
+      pedalEndX = Math.max(pedalEndX, k.x + k.w);
       const active = this.activeAuto.pedal.has(k.midi) || (this.activeUserMidis.get(k.midi) === 'pedal');
       const waiting = this.waitingNotes.some((n) => n.tier === 'pedal' && n.midi === k.midi);
 
-      ctx.fillStyle = !inRange
-        ? '#0f1625'
-        : active
-          ? '#10b981'
-          : '#3b3026'; // Warm dark walnut pedal bar
-      this._roundRectBottom(ctx, k.x + 2.5, y + (active ? 2 : 0), k.w - 5, h - 2 - (active ? 2 : 0), 3);
+      ctx.fillStyle = active ? '#10b981' : '#3d3028'; // Warm Stagea walnut pedal bar
+      this._roundRectBottom(ctx, k.x + 2, y + (active ? 2 : 0), Math.max(4, k.w - 4), h - 3 - (active ? 2 : 0), 3);
       ctx.fill();
-      if (inRange) {
-        ctx.strokeStyle = waiting ? `rgba(52,211,153,${pulse})` : 'rgba(255,255,255,0.12)';
-        ctx.lineWidth = waiting ? 2 : 0.8;
-        ctx.stroke();
+      ctx.strokeStyle = waiting ? `rgba(110,231,183,${pulse})` : 'rgba(255,244,230,0.14)';
+      ctx.lineWidth = waiting ? 2 : 0.8;
+      ctx.stroke();
 
+      if (k.w >= 13) {
         const spelled = midiToSpelledNote(k.midi, fifths);
-        ctx.fillStyle = active ? '#04101d' : '#cbd5e1';
-        ctx.font = '700 8.5px ui-monospace, monospace';
+        ctx.fillStyle = active ? '#0c1614' : '#d6c8bc';
+        ctx.font = '700 8px ui-monospace, monospace';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'bottom';
         ctx.fillText(formatNoteLabel(spelled, { showOctave: k.midi === 36 || k.midi === 48 }), k.x + k.w / 2, y + h - 4);
       }
     }
 
-    // Raised pedalboard black sharps/flats (shorter stubby foot pedals)
+    // Raised pedalboard black sharps/flats (shorter ebony foot pedals)
     for (const k of this.keyLayout) {
       if (!k.isBlack || k.midi < 36 || k.midi > 55) continue;
       const active = this.activeAuto.pedal.has(k.midi) || (this.activeUserMidis.get(k.midi) === 'pedal');
       const inKeySig = this.showKeySigDots && alteredPcs.has(k.midi % 12);
-      ctx.fillStyle = active ? '#34d399' : '#181410';
-      this._roundRectBottom(ctx, k.x + 1, y + (active ? 1.5 : 0), k.w - 2, h * 0.56, 3);
+      ctx.fillStyle = active ? '#34d399' : '#1e1612';
+      this._roundRectBottom(ctx, k.x + 0.5, y + (active ? 1.5 : 0), Math.max(3, k.w - 1), h * 0.58, 3);
       ctx.fill();
-      ctx.strokeStyle = '#090e1a';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+      ctx.lineWidth = 0.9;
       ctx.stroke();
       if (inKeySig && !active) {
-        ctx.fillStyle = '#38bdf8';
+        ctx.fillStyle = '#67e8f9';
         ctx.beginPath();
-        ctx.arc(k.x + k.w / 2, y + 7, 2, 0, Math.PI * 2);
+        ctx.arc(k.x + k.w / 2, y + 7, 1.8, 0, Math.PI * 2);
         ctx.fill();
       }
+    }
+
+    // Left wood side-cheek (if keys drop down to C1)
+    if (pedalStartX > 36 && Number.isFinite(pedalStartX)) {
+      ctx.fillStyle = '#21192d';
+      ctx.fillRect(32, y + 2, pedalStartX - 36, h - 4);
+    }
+
+    // Right brushed walnut deck + subtle Expression / Swell pedal silhouette (looks authentically Stagea!)
+    const rightX = Math.max(34, pedalEndX + 12);
+    if (this.width - rightX > 48) {
+      const deckGrad = ctx.createLinearGradient(rightX, y, this.width, y + h);
+      deckGrad.addColorStop(0, '#221a2f');
+      deckGrad.addColorStop(1, '#1a1426');
+      ctx.fillStyle = deckGrad;
+      this._roundRect(ctx, rightX, y + 3, this.width - rightX - 10, h - 6, 8);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(214,194,240,0.12)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Expression pedal indicator silhouette + tiny cozy label
+      const swX = rightX + Math.min(90, (this.width - rightX) * 0.25);
+      ctx.fillStyle = '#2d243b';
+      this._roundRect(ctx, swX, y + 8, 38, h - 16, 4);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(246,199,141,0.28)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      const expFill = Math.max(0.18, Math.min(1, this.currentDynamic?.level || 0.6));
+      ctx.fillStyle = this.currentDynamic?.mood?.color || '#fcd34d';
+      ctx.globalAlpha = 0.55;
+      this._roundRect(ctx, swX + 4, y + h - 12 - (h - 24) * expFill, 30, Math.max(3, (h - 24) * expFill), 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      ctx.fillStyle = 'rgba(176,163,196,0.58)';
+      ctx.font = '600 9.5px ui-monospace, SFMono-Regular, monospace';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`SWELL · ${this.currentDynamic?.mark || 'mf'}`, swX + 52, y + h / 2);
     }
   }
 

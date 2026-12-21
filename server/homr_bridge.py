@@ -388,25 +388,43 @@ def main():
         sys.exit(1)
 
     with tempfile.TemporaryDirectory(prefix="keyflow-homr-") as work_dir:
-        pdf = pdfium.PdfDocument(pdf_path)
-        total_pdf_pages = len(pdf)
-        if total_pdf_pages == 0:
-            print(json.dumps({"ok": False, "error": "PDF contains no pages."}))
-            sys.exit(1)
-
-        s_idx = max(0, min(total_pdf_pages - 1, start_page - 1))
-        e_idx = min(total_pdf_pages, s_idx + max_pages)
-
+        ext = os.path.splitext(pdf_path)[1].lower()
         page_imgs: List[str] = []
-        # 250 DPI (scale = 250/72 ≈ 3.47) gives homr razor-sharp staff lines & glyphs
-        for idx in range(s_idx, e_idx):
-            page = pdf[idx]
-            bitmap = page.render(scale=3.2)
-            pil_img = bitmap.to_pil()
-            out_img = os.path.join(work_dir, f"page_{idx + 1:03d}.png")
-            pil_img.save(out_img)
+        s_idx = 0
+        total_pdf_pages = 1
+
+        if ext in (".png", ".jpg", ".jpeg", ".webp"):
+            img_arr = cv2.imread(pdf_path, cv2.IMREAD_COLOR)
+            if img_arr is None:
+                print(json.dumps({"ok": False, "error": "Could not decode uploaded image."}))
+                sys.exit(1)
+            # Upscale slightly if a phone photo/screenshot is narrow for sharper OMR
+            h, w = img_arr.shape[:2]
+            if w < 1400:
+                scale = min(2.2, 1600.0 / max(1, w))
+                img_arr = cv2.resize(img_arr, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_CUBIC)
+            out_img = os.path.join(work_dir, "page_001.png")
+            cv2.imwrite(out_img, img_arr)
             page_imgs.append(out_img)
-        pdf.close()
+        else:
+            pdf = pdfium.PdfDocument(pdf_path)
+            total_pdf_pages = len(pdf)
+            if total_pdf_pages == 0:
+                print(json.dumps({"ok": False, "error": "PDF contains no pages."}))
+                sys.exit(1)
+
+            s_idx = max(0, min(total_pdf_pages - 1, start_page - 1))
+            e_idx = min(total_pdf_pages, s_idx + max_pages)
+
+            # 250 DPI (scale = 250/72 ≈ 3.47) gives homr razor-sharp staff lines & glyphs
+            for idx in range(s_idx, e_idx):
+                page = pdf[idx]
+                bitmap = page.render(scale=3.2)
+                pil_img = bitmap.to_pil()
+                out_img = os.path.join(work_dir, f"page_{idx + 1:03d}.png")
+                pil_img.save(out_img)
+                page_imgs.append(out_img)
+            pdf.close()
 
         # Run homr 1.0.0 neural OMR (SegNet U-Net + Vision-Transformer)
         cmd = [homr_bin, "--no-title"]

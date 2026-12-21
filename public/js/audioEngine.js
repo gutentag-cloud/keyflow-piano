@@ -343,16 +343,21 @@ export class PianoAudioEngine {
   }
 
   _playSampledPedal(ctx, now, midi, velocity) {
-    const grandBass = this._playSampledGrand(ctx, now, midi, velocity * 0.85, { mellow: true, releaseSec: 0.38 });
+    const grandBass = this._playSampledGrand(ctx, now, midi, velocity * 0.72, { mellow: true, releaseSec: 0.30 });
     const freq = midiToFreq(midi);
     const sub = ctx.createOscillator();
     sub.type = 'sine';
-    sub.frequency.setValueAtTime(freq * 0.5, now); // Subtle warm 16' pedal organ depth
+    sub.frequency.setValueAtTime(freq * 0.5, now); // Clean subtle 16' pedal warmth (never muddy!)
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(185, now);
     const sg = ctx.createGain();
+    const peak = Math.min(0.08, 0.055 * velocity);
     sg.gain.setValueAtTime(0.0001, now);
-    sg.gain.linearRampToValueAtTime(0.14 * velocity, now + 0.025);
-    sg.gain.exponentialRampToValueAtTime(0.08 * velocity, now + 0.4);
-    sub.connect(sg);
+    sg.gain.linearRampToValueAtTime(peak, now + 0.022);
+    sg.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak * 0.55), now + 0.36);
+    sub.connect(lp);
+    lp.connect(sg);
     sg.connect(this.dryGain);
     sub.start(now);
 
@@ -366,8 +371,8 @@ export class PianoAudioEngine {
         try {
           sg.gain.cancelScheduledValues(t);
           sg.gain.setValueAtTime(Math.max(0.0005, sg.gain.value), t);
-          sg.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
-          sub.stop(t + 0.28);
+          sg.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+          sub.stop(t + 0.26);
         } catch {
           // Ignore
         }

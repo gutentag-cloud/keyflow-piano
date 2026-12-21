@@ -48,12 +48,34 @@ const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
   '.mp3': 'audio/mpeg',
   '.ico': 'image/x-icon',
 };
+
+const ALLOWED_SHEET_EXTS = new Set(['.pdf', '.png', '.jpg', '.jpeg', '.webp']);
+
+function detectMagicExt(buf) {
+  if (buf.length >= 5 && buf.subarray(0, 5).toString('ascii') === '%PDF-') return '.pdf';
+  if (
+    buf.length >= 8
+    && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47
+    && buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a
+  ) return '.png';
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return '.jpg';
+  if (
+    buf.length >= 12
+    && buf.subarray(0, 4).toString('ascii') === 'RIFF'
+    && buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) return '.webp';
+  return null;
+}
 
 const ALLOWED_TIME_SIGS = new Set(['auto', '4/4', '3/4', '2/4', '6/8', '3/8', '2/2']);
 const ALLOWED_INSTRUMENTS = new Set(['electone', 'piano']);
@@ -210,25 +232,25 @@ async function handlePdfToMidi(req, res) {
   }
 
   const safeBaseName = path.basename(body.fileName).replace(/[^\w.\- ()]/g, '_').slice(0, 100);
-  if (path.extname(safeBaseName).toLowerCase() !== '.pdf') {
-    return sendJson(res, 400, { error: 'Only .pdf sheet music files are accepted here.' });
+  const reqExt = path.extname(safeBaseName).toLowerCase();
+  if (!ALLOWED_SHEET_EXTS.has(reqExt)) {
+    return sendJson(res, 400, { error: 'Accepted sheet music formats: .pdf, .png, .jpg, .jpeg, .webp.' });
   }
 
   const cleanB64 = body.dataBase64.replace(/\s+/g, '');
   if (!/^[A-Za-z0-9+/=]+$/.test(cleanB64)) {
-    return sendJson(res, 400, { error: 'Invalid PDF encoding.' });
+    return sendJson(res, 400, { error: 'Invalid file encoding.' });
   }
 
   const buf = Buffer.from(cleanB64, 'base64');
   if (buf.length < 32 || buf.length > MAX_PDF_BYTES) {
-    return sendJson(res, 400, { error: 'PDF must be between 32 bytes and 10 MB.' });
+    return sendJson(res, 400, { error: 'File must be between 32 bytes and 10 MB.' });
   }
 
-  // Magic-byte validation: PDF header must begin with %PDF-
-  // TODO(security): For multi-tenant internet deployment, scan uploaded PDFs with antivirus
-  // and sanitize active content via CDR before parsing. Here files live only in a transient mkdtemp folder.
-  if (buf.subarray(0, 5).toString('ascii') !== '%PDF-') {
-    return sendJson(res, 400, { error: 'File header is not a valid PDF document.' });
+  // Magic-byte validation for PDF / PNG / JPEG / WebP
+  const magicExt = detectMagicExt(buf);
+  if (!magicExt) {
+    return sendJson(res, 400, { error: 'File header is not a valid PDF, PNG, JPEG, or WebP image.' });
   }
 
   // Strictly validate options before forwarding as JSON string argv to Python
@@ -259,11 +281,11 @@ async function handlePdfToMidi(req, res) {
 
   let tmpDir = null;
   try {
-    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'keyflow-pdf-'));
-    const pdfFilePath = path.join(tmpDir, `${crypto.randomUUID()}.pdf`);
-    await fs.writeFile(pdfFilePath, buf, { mode: 0o600 });
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'keyflow-sheet-'));
+    const inputFilePath = path.join(tmpDir, `${crypto.randomUUID()}${magicExt}`);
+    await fs.writeFile(inputFilePath, buf, { mode: 0o600 });
 
-    const { stdout } = await execFileAsync(PYTHON_BIN, [ACTIVE_OMR_SCRIPT, pdfFilePath, optionsJson], {
+    const { stdout } = await execFileAsync(PYTHON_BIN, [ACTIVE_OMR_SCRIPT, inputFilePath, optionsJson], {
       timeout: 240000,
       maxBuffer: 40 * 1024 * 1024,
       shell: false,

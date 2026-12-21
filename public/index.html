@@ -240,7 +240,7 @@
       </div>
 
       <div class="modal-tabs" role="tablist">
-        <span class="modal-tab is-active" data-mtab="pdf" role="tab" tabindex="0">PDF → MIDI</span>
+        <span class="modal-tab is-active" data-mtab="pdf" role="tab" tabindex="0">PDF / JPG / PNG</span>
         <span class="modal-tab" data-mtab="text" role="tab" tabindex="0">ABC / Letters</span>
         <span class="modal-tab" data-mtab="file" role="tab" tabindex="0">MusicXML / MIDI</span>
       </div>
@@ -279,9 +279,9 @@
           </div>
 
           <label class="dropzone" for="pdfFileInput" id="pdfDropzone">
-            <input type="file" id="pdfFileInput" accept=".pdf,application/pdf" class="sr-only">
-            <span class="drop-title" id="pdfDropTitle">Choose a sheet music PDF (.pdf)</span>
-            <span class="drop-sub">Powered by local homr 1.0 neural OMR (U-Net + Vision-Transformer) → MusicXML, MIDI &amp; animation</span>
+            <input type="file" id="pdfFileInput" accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp" class="sr-only">
+            <span class="drop-title" id="pdfDropTitle">Drop or choose a sheet music PDF / JPG / PNG</span>
+            <span class="drop-sub">Works directly in your browser on any device · Uses local homr 1.0 neural OMR automatically when running locally</span>
           </label>
 
           <div id="pdfResultWrap" class="pdf-result hidden">
