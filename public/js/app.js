@@ -116,6 +116,7 @@ const els = {
   toggleSolfege: document.getElementById('toggleSolfege'),
   toggleOctaves: document.getElementById('toggleOctaves'),
   toggleEditMode: document.getElementById('toggleEditMode'),
+  openLibraryBtn: document.getElementById('openLibraryBtn'),
   openKeyMenuBtn: document.getElementById('openKeyMenuBtn'),
   exportMidiBtn: document.getElementById('exportMidiBtn'),
   copyAbcdefgBtn: document.getElementById('copyAbcdefgBtn'),
@@ -188,6 +189,12 @@ const els = {
   targetKeyDetail: document.getElementById('targetKeyDetail'),
   keyTransformMode: document.getElementById('keyTransformMode'),
   applyKeyChangeBtn: document.getElementById('applyKeyChangeBtn'),
+  libraryModal: document.getElementById('libraryModal'),
+  closeLibraryModalBtn: document.getElementById('closeLibraryModalBtn'),
+  librarySearchInput: document.getElementById('librarySearchInput'),
+  libraryCatBar: document.getElementById('libraryCatBar'),
+  libraryList: document.getElementById('libraryList'),
+  libraryCountLabel: document.getElementById('libraryCountLabel'),
   toastRegion: document.getElementById('toastRegion'),
 };
 
@@ -1648,6 +1655,112 @@ function bindEvents() {
     if (ev.target === els.keyModal) els.keyModal.classList.add('hidden');
   });
   els.targetKeySelect.addEventListener('change', updateKeyModalDetail);
+
+  // Library Search Modal (⌘K / Ctrl+K)
+  let libCat = 'All';
+  const libOrder = ['All', 'Featured & Studies', 'Baroque', 'Classical', 'Romantic', 'Impressionist & Modern', 'Ragtime'];
+  const getAllLibraryEntries = () => {
+    const out = [];
+    const seen = new Set();
+    for (const s of state.songs) {
+      seen.add(s.id);
+      out.push({
+        id: s.id,
+        title: s.title,
+        composer: s.composer || '',
+        category: getSongCategory(s),
+        keyFifths: s.keyFifths,
+        mode: s.mode,
+        bars: s.totalMeasures,
+        difficulty: s.difficulty || 'Intermediate',
+      });
+    }
+    for (const e of LIBRARY_CATALOG) {
+      if (seen.has(e.id)) continue;
+      out.push(e);
+    }
+    return out;
+  };
+  const renderLibraryList = () => {
+    if (!els.libraryList) return;
+    const all = getAllLibraryEntries();
+    const q = (els.librarySearchInput?.value || '').trim().toLowerCase();
+    const matches = all.filter((e) => {
+      if (libCat !== 'All' && e.category !== libCat) return false;
+      if (!q) return true;
+      const ks = getKeySignatureInfo(e.keyFifths, e.mode);
+      const hay = `${e.title} ${e.composer} ${e.category} ${ks.shortName} ${ks.displayName} ${e.difficulty}`.toLowerCase();
+      return hay.includes(q);
+    });
+    if (els.libraryCountLabel) {
+      els.libraryCountLabel.textContent = q || libCat !== 'All'
+        ? `${matches.length} of ${all.length} pieces`
+        : `${all.length} open-source & featured pieces`;
+    }
+    els.libraryList.replaceChildren();
+    if (!matches.length) {
+      const emp = document.createElement('div');
+      emp.className = 'lib-empty';
+      emp.textContent = 'No matching pieces found.';
+      els.libraryList.appendChild(emp);
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const item of matches.slice(0, 220)) {
+      const row = document.createElement('div');
+      row.className = `lib-row${item.id === state.score.id ? ' is-current' : ''}`;
+      row.setAttribute('role', 'listitem');
+      const main = document.createElement('div');
+      main.className = 'lib-row-main';
+      const t = document.createElement('span');
+      t.className = 'lib-row-title';
+      t.textContent = item.title;
+      const sub = document.createElement('span');
+      sub.className = 'lib-row-sub';
+      sub.textContent = `${item.composer} · ${item.difficulty || 'Intermediate'}`;
+      main.append(t, sub);
+      const meta = document.createElement('span');
+      meta.className = 'lib-row-meta';
+      const ks = getKeySignatureInfo(item.keyFifths, item.mode);
+      meta.textContent = `${ks.shortName} · ${item.bars || '?'}b`;
+      row.append(main, meta);
+      row.addEventListener('click', () => {
+        els.libraryModal.classList.add('hidden');
+        selectSongById(item.id);
+      });
+      frag.appendChild(row);
+    }
+    els.libraryList.appendChild(frag);
+  };
+  const renderLibraryCats = () => {
+    if (!els.libraryCatBar) return;
+    els.libraryCatBar.replaceChildren();
+    for (const cat of libOrder) {
+      const pill = document.createElement('span');
+      pill.className = `lib-cat-pill${cat === libCat ? ' is-active' : ''}`;
+      pill.textContent = cat === 'Impressionist & Modern' ? 'Impressionist' : cat === 'Featured & Studies' ? 'Featured' : cat;
+      pill.addEventListener('click', () => {
+        libCat = cat;
+        renderLibraryCats();
+        renderLibraryList();
+      });
+      els.libraryCatBar.appendChild(pill);
+    }
+  };
+  const openLibraryModal = () => {
+    if (!els.libraryModal) return;
+    renderLibraryCats();
+    renderLibraryList();
+    els.libraryModal.classList.remove('hidden');
+    els.studioMenu.classList.add('hidden');
+    window.setTimeout(() => els.librarySearchInput?.focus(), 20);
+  };
+  els.openLibraryBtn?.addEventListener('click', openLibraryModal);
+  els.closeLibraryModalBtn?.addEventListener('click', () => els.libraryModal.classList.add('hidden'));
+  els.libraryModal?.addEventListener('click', (ev) => {
+    if (ev.target === els.libraryModal) els.libraryModal.classList.add('hidden');
+  });
+  els.librarySearchInput?.addEventListener('input', renderLibraryList);
   els.applyKeyChangeBtn.addEventListener('click', () => {
     const f = Number.parseInt(els.targetKeySelect.value, 10) || 0;
     const mode = els.keyTransformMode.value;
@@ -1662,14 +1775,20 @@ function bindEvents() {
   // Keyboard Piano Playing + Shortcuts
   const codeToOff = new Map(QWERTY_OFFSETS.map(([c, , off]) => [c, off]));
   window.addEventListener('keydown', (ev) => {
-    const tag = document.activeElement?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if ((ev.metaKey || ev.ctrlKey) && ev.code === 'KeyK') {
+      ev.preventDefault();
+      openLibraryModal();
+      return;
+    }
     if (ev.code === 'Escape') {
       els.importModal.classList.add('hidden');
       els.keyModal.classList.add('hidden');
+      els.libraryModal?.classList.add('hidden');
       els.studioMenu.classList.add('hidden');
       return;
     }
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (ev.code === 'Space') { ev.preventDefault(); togglePlay(); return; }
     if (ev.code === 'KeyR' && !ev.metaKey && !ev.ctrlKey) { ev.preventDefault(); seekToBeat(0); return; }
     if (ev.code === 'BracketLeft') { state.baseOctave = Math.max(2, state.baseOctave - 1); updateKeyBindingsDisplay(); return; }

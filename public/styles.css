@@ -1349,6 +1349,134 @@ input[type="range"] {
   color: #cffafe;
 }
 
+/* Library Search Modal (⌘K) */
+.library-modal-card {
+  max-width: 680px;
+}
+
+.library-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.library-search {
+  width: 100%;
+  background: rgba(14, 11, 26, 0.9);
+  border: 1px solid var(--hairline-strong);
+  border-radius: 9px;
+  padding: 10px 13px;
+  color: var(--text);
+  font-size: 13.5px;
+  font-family: inherit;
+  outline: none;
+}
+
+.library-search:focus {
+  border-color: var(--violet);
+  box-shadow: 0 0 0 2px rgba(167, 139, 250, 0.22);
+}
+
+.library-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lib-cat-pill {
+  font-size: 11.5px;
+  color: var(--muted);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.lib-cat-pill:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.lib-cat-pill.is-active {
+  color: #161028;
+  background: var(--peach);
+  font-weight: 700;
+}
+
+.library-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 390px;
+  overflow-y: auto;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: rgba(12, 9, 22, 0.72);
+}
+
+.lib-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 13px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.08);
+  cursor: pointer;
+  transition: background 0.1s ease;
+}
+
+.lib-row:last-child {
+  border-bottom: none;
+}
+
+.lib-row:hover {
+  background: rgba(167, 139, 250, 0.12);
+}
+
+.lib-row.is-current {
+  background: rgba(246, 199, 141, 0.12);
+}
+
+.lib-row-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lib-row-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lib-row-sub {
+  font-size: 11.5px;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lib-row-meta {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--uk);
+  white-space: nowrap;
+}
+
+.lib-empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--dim);
+  font-size: 13px;
+}
+
 /* Toast */
 .toast-region {
   position: fixed;

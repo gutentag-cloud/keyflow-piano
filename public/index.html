@@ -87,6 +87,7 @@
       </div>
       <div class="pop-divider"></div>
       <div class="pop-section">
+        <div class="pop-action" id="openLibraryBtn" role="menuitem" tabindex="0">Search Library… (⌘K)</div>
         <div class="pop-action" id="openKeyMenuBtn" role="menuitem" tabindex="0">Key Signature &amp; Transpose…</div>
         <div class="pop-action" id="exportMidiBtn" role="menuitem" tabindex="0">Export MIDI (.mid)</div>
         <div class="pop-action" id="copyAbcdefgBtn" role="menuitem" tabindex="0">Copy ABCDEFG Notes</div>
@@ -353,6 +354,24 @@ PK: G2:3 | G2:3
           </select>
         </label>
         <button type="button" id="applyKeyChangeBtn" class="cta-primary">Apply</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Library Search Modal (⌘K) -->
+  <div class="modal-backdrop hidden" id="libraryModal" role="dialog" aria-modal="true" aria-labelledby="libraryModalTitle">
+    <div class="modal-card library-modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="libraryModalTitle">Song Library</h2>
+          <p class="modal-sub" id="libraryCountLabel">442 open-source &amp; featured pieces</p>
+        </div>
+        <span class="modal-close" id="closeLibraryModalBtn" role="button" tabindex="0" aria-label="Close">✕</span>
+      </div>
+      <div class="modal-body library-body">
+        <input type="search" id="librarySearchInput" class="library-search" placeholder="Search title, composer, key (e.g. Chopin, D♭, K.545, Bach)…" autocomplete="off">
+        <div class="library-cats" id="libraryCatBar" role="tablist" aria-label="Filter by era"></div>
+        <div class="library-list" id="libraryList" role="list"></div>
       </div>
     </div>
   </div>
