@@ -62,6 +62,19 @@ const state = {
   dsTaken: false,
   codaEntered: false,
   metronomeEnabled: false,
+  // Hardware-clock Web Audio lookahead scheduler (eliminates rAF audio jitter!)
+  schedulerTimer: null,
+  audioAnchorTime: 0,
+  audioAnchorBeat: 0,
+  schedBeat: 0,
+  schedAnchorTime: 0,
+  schedAnchorBeat: 0,
+  schedDsTaken: false,
+  schedCodaEntered: false,
+  schedLastMetroBeat: -1,
+  schedTriggeredIds: new Set(),
+  pendingJumpFlips: [],
+  pendingVisualEvents: [],
 
   showStaffLetters: true,
   showFingers: true,
@@ -518,12 +531,72 @@ function seekToBeat(beat, opts = {}) {
     }
   }
   state.triggeredIds.clear();
+  state.schedTriggeredIds.clear();
+  state.pendingJumpFlips = [];
+  state.pendingVisualEvents = [];
   state.satisfiedWaitIds.clear();
   state.waitingNotes = [];
   state.lastMetroBeat = Math.floor(state.currentBeat) - 1;
+  state.schedLastMetroBeat = Math.floor(state.currentBeat) - 1;
+  if (!opts.keepDs) {
+    state.schedDsTaken = state.dsTaken;
+    state.schedCodaEntered = state.codaEntered;
+  }
+  if (audio.ctx) {
+    state.audioAnchorBeat = state.currentBeat;
+    state.audioAnchorTime = audio.ctx.currentTime;
+    state.schedAnchorBeat = state.currentBeat;
+    state.schedAnchorTime = audio.ctx.currentTime;
+    state.schedBeat = state.currentBeat;
+    if (state.isPlaying && !opts.keepAudio) {
+      audio.stopAll();
+    }
+    if (state.isPlaying && state.practiceMode !== 'wait' && !opts.keepDs) {
+      scheduleAudioAhead();
+    }
+  }
   stage.waitingNotes = [];
   els.seekSlider.value = String(state.currentBeat);
   updateTimelineCounter();
+}
+
+function stopAudioScheduler() {
+  if (state.schedulerTimer !== null) {
+    clearInterval(state.schedulerTimer);
+    state.schedulerTimer = null;
+  }
+}
+
+function startAudioScheduler() {
+  stopAudioScheduler();
+  const ctx = audio.ensureContext();
+  state.audioAnchorBeat = state.currentBeat;
+  state.audioAnchorTime = ctx.currentTime;
+  state.schedAnchorBeat = state.currentBeat;
+  state.schedAnchorTime = ctx.currentTime;
+  state.schedBeat = state.currentBeat;
+  state.schedDsTaken = state.dsTaken;
+  state.schedCodaEntered = state.codaEntered;
+  state.schedLastMetroBeat = Math.floor(state.currentBeat) - 1;
+  state.schedTriggeredIds.clear();
+  state.pendingJumpFlips = [];
+  state.pendingVisualEvents = [];
+  // Immediately schedule opening window so Beat 1 starts with sub-millisecond accuracy
+  scheduleAudioAhead();
+  state.schedulerTimer = setInterval(scheduleAudioAhead, 20);
+}
+
+function reanchorAudioSpeed() {
+  if (!state.isPlaying || !audio.ctx) return;
+  const nowSec = audio.ctx.currentTime;
+  state.audioAnchorBeat = state.currentBeat;
+  state.audioAnchorTime = nowSec;
+  state.schedAnchorBeat = state.currentBeat;
+  state.schedAnchorTime = nowSec;
+  state.schedBeat = state.currentBeat;
+  state.schedDsTaken = state.dsTaken;
+  state.schedCodaEntered = state.codaEntered;
+  state.pendingJumpFlips = [];
 }
 
 function updateTimelineCounter() {
@@ -536,6 +609,9 @@ function updateTimelineCounter() {
 
 function stopPlayback() {
   state.isPlaying = false;
+  stopAudioScheduler();
+  state.pendingJumpFlips = [];
+  state.pendingVisualEvents = [];
   if (els.playPauseGlyph) els.playPauseGlyph.textContent = '▶';
   els.playPauseBtn.classList.remove('is-playing');
   els.playPauseBtn.setAttribute('aria-label', 'Play');
@@ -568,6 +644,7 @@ async function togglePlay() {
   }
   state.isPlaying = true;
   state.lastFrameMs = performance.now();
+  startAudioScheduler();
   if (els.playPauseGlyph) els.playPauseGlyph.textContent = '⏸';
   els.playPauseBtn.classList.add('is-playing');
   els.playPauseBtn.setAttribute('aria-label', 'Pause');
@@ -711,13 +788,15 @@ function triggerNotesInRange(fromBeat, toBeat, bps, nowMs) {
   }
 }
 
-function getActiveJumpBoundary(loop) {
+const SCHED_AHEAD_SEC = 0.14;
+
+function getActiveJumpBoundary(loop, dsTaken = state.dsTaken, codaEntered = state.codaEntered) {
   const ds = state.score?.dsAlCoda;
   const bpb = state.score?.beatsPerMeasure || 4;
   if (loop) {
     return { kind: 'loop', endBeat: loop.endBeat, targetBeat: loop.startBeat };
   }
-  if (ds && !state.dsTaken && !state.codaEntered) {
+  if (ds && !dsTaken && !codaEntered) {
     return {
       kind: 'ds',
       endBeat: (ds.dsMeasure + 1) * bpb,
@@ -725,7 +804,7 @@ function getActiveJumpBoundary(loop) {
       label: `D.S. → Bar ${ds.segnoMeasure + 1}`,
     };
   }
-  if (ds && state.dsTaken && !state.codaEntered) {
+  if (ds && dsTaken && !codaEntered) {
     return {
       kind: 'coda',
       endBeat: (ds.toCodaMeasure + 1) * bpb,
@@ -736,6 +815,115 @@ function getActiveJumpBoundary(loop) {
   return null;
 }
 
+function scheduleNotesInRange(fromBeat, toBeat, bps, anchorTime, anchorBeat) {
+  const triggerBatch = [];
+  for (const n of state.score.notes) {
+    if (!isNoteInInstrument(n) || state.schedTriggeredIds.has(n.id)) continue;
+    if (n.startBeat >= fromBeat && n.startBeat <= toBeat) {
+      const autoSound = state.practiceMode === 'watch' || !isTierPracticed(n.tier);
+      if (autoSound) {
+        state.schedTriggeredIds.add(n.id);
+        triggerBatch.push(n);
+      }
+    }
+  }
+  if (!triggerBatch.length) return;
+
+  const maxMidiByGroup = new Map();
+  const countByGroup = new Map();
+  for (const n of triggerBatch) {
+    const gk = `${n.tier}:${Math.round(n.startBeat * 50)}`;
+    maxMidiByGroup.set(gk, Math.max(maxMidiByGroup.get(gk) || -1, n.midi));
+    countByGroup.set(gk, (countByGroup.get(gk) || 0) + 1);
+  }
+  triggerBatch.sort((a, b) => a.startBeat - b.startBeat || a.midi - b.midi);
+  let rollIdx = 0;
+  let lastGroup = '';
+  for (const n of triggerBatch) {
+    const gk = `${n.tier}:${Math.round(n.startBeat * 50)}`;
+    if (gk !== lastGroup) {
+      rollIdx = 0;
+      lastGroup = gk;
+    } else {
+      rollIdx += 1;
+    }
+    const isChordTop = n.midi >= maxMidiByGroup.get(gk);
+    const expr = computeExpressiveVelocity(state.score, n, { isChordTop });
+    const durSec = Math.max(0.14, n.durationBeats / bps);
+    // Keep fast single-note runs dead-even (0ms roll); tiny 4ms bloom only on 3+ note block chords
+    const rollSec = (countByGroup.get(gk) || 1) >= 3 ? Math.min(0.012, rollIdx * 0.004) : 0;
+    const whenSec = anchorTime + Math.max(0, (n.startBeat - anchorBeat) / bps) + rollSec;
+    audio.playNote(n.midi, {
+      durationSec: durSec,
+      velocity: expr.velocity,
+      tier: n.tier,
+      whenSec,
+      accented: expr.accented,
+    });
+    state.pendingVisualEvents.push({
+      whenSec,
+      midi: n.midi,
+      tier: n.tier,
+      accented: expr.accented,
+    });
+  }
+}
+
+/**
+ * Sample-accurate Web Audio lookahead scheduler driven directly by audioCtx.currentTime.
+ * Runs completely independent of requestAnimationFrame, SVG scrolling, or DOM painting,
+ * eliminating audible jitter across rapid 16ths, sextuplets, and D.S. al Coda jumps!
+ */
+function scheduleAudioAhead() {
+  if (!state.isPlaying || !state.score || state.practiceMode === 'wait' || !audio.ctx) return;
+  const ctx = audio.ctx;
+  const bps = (state.score.bpm * state.speed) / 60;
+  const horizonSec = ctx.currentTime + SCHED_AHEAD_SEC;
+  const loop = getLoopRange();
+
+  for (let hop = 0; hop < 3; hop += 1) {
+    const segHorizonBeat = state.schedAnchorBeat + (horizonSec - state.schedAnchorTime) * bps;
+    const activeJump = getActiveJumpBoundary(loop, state.schedDsTaken, state.schedCodaEntered);
+    const jumpCap = activeJump ? activeJump.endBeat - 0.002 : Infinity;
+    const toBeat = Math.min(segHorizonBeat, jumpCap);
+
+    if (toBeat >= state.schedBeat - 0.001) {
+      scheduleNotesInRange(state.schedBeat - 0.001, toBeat, bps, state.schedAnchorTime, state.schedAnchorBeat);
+      if (state.metronomeEnabled) {
+        const firstInt = Math.max(0, Math.floor(state.schedBeat));
+        const lastInt = Math.floor(toBeat);
+        for (let bi = firstInt; bi <= lastInt; bi += 1) {
+          if (bi > state.schedLastMetroBeat) {
+            state.schedLastMetroBeat = bi;
+            const whenSec = state.schedAnchorTime + Math.max(0, (bi - state.schedAnchorBeat) / bps);
+            audio.playMetronomeClick(bi % state.score.beatsPerMeasure === 0, whenSec);
+          }
+        }
+      }
+      state.schedBeat = toBeat + 0.0005;
+    }
+
+    if (activeJump && segHorizonBeat >= activeJump.endBeat) {
+      const jumpAudioTime = state.schedAnchorTime + Math.max(0, (activeJump.endBeat - state.schedAnchorBeat) / bps);
+      if (activeJump.kind === 'ds') state.schedDsTaken = true;
+      else if (activeJump.kind === 'coda') state.schedCodaEntered = true;
+      state.schedAnchorBeat = activeJump.targetBeat;
+      state.schedAnchorTime = jumpAudioTime;
+      state.schedBeat = activeJump.targetBeat;
+      state.schedLastMetroBeat = Math.floor(activeJump.targetBeat) - 1;
+      state.schedTriggeredIds.clear();
+      state.pendingJumpFlips.push({
+        kind: activeJump.kind,
+        atAudioTime: jumpAudioTime,
+        targetBeat: activeJump.targetBeat,
+        label: activeJump.label || '',
+      });
+      continue;
+    }
+    break;
+  }
+}
+
 function animationLoop(nowMs) {
   requestAnimationFrame(animationLoop);
 
@@ -744,12 +932,12 @@ function animationLoop(nowMs) {
     state.lastFrameMs = nowMs;
 
     const bps = (state.score.bpm * state.speed) / 60;
-    const prevBeat = state.currentBeat;
     const loop = getLoopRange();
-    const activeJump = getActiveJumpBoundary(loop);
-    const jumpCap = activeJump ? activeJump.endBeat - 0.002 : Infinity;
 
     if (state.practiceMode === 'wait') {
+      const prevBeat = state.currentBeat;
+      const activeJump = getActiveJumpBoundary(loop);
+      const jumpCap = activeJump ? activeJump.endBeat - 0.002 : Infinity;
       const waitUpper = Math.min(state.currentBeat + 0.04, jumpCap);
       const unmet = state.score.notes.filter(
         (n) =>
@@ -768,60 +956,65 @@ function animationLoop(nowMs) {
         stage.waitingNotes = [];
         state.currentBeat += dtSec * bps;
       }
-    } else {
-      state.currentBeat += dtSec * bps;
-    }
-
-    // Handle loop / D.S. al Coda jump BEFORE triggering notes past the boundary
-    // so Bar 48 never bleeds into Bar 18, Bar 25 never bleeds into Coda, and
-    // sub-frame timing overshoot carries seamlessly onto the destination beat!
-    if (activeJump && state.currentBeat >= activeJump.endBeat) {
-      triggerNotesInRange(prevBeat - 0.02, jumpCap, bps, nowMs);
-      const overshoot = Math.max(0, Math.min(0.25, state.currentBeat - activeJump.endBeat));
-      if (activeJump.kind === 'ds') {
-        state.dsTaken = true;
-        seekToBeat(activeJump.targetBeat + overshoot, { keepDs: true });
-        showToast(activeJump.label, 'info');
-      } else if (activeJump.kind === 'coda') {
-        state.codaEntered = true;
-        seekToBeat(activeJump.targetBeat + overshoot, { keepDs: true });
-        showToast(activeJump.label, 'info');
+      if (activeJump && state.currentBeat >= activeJump.endBeat) {
+        triggerNotesInRange(prevBeat - 0.02, jumpCap, bps, nowMs);
+        const overshoot = Math.max(0, Math.min(0.25, state.currentBeat - activeJump.endBeat));
+        if (activeJump.kind === 'ds') {
+          state.dsTaken = true;
+          seekToBeat(activeJump.targetBeat + overshoot, { keepDs: true, keepAudio: true });
+          showToast(activeJump.label, 'info');
+        } else if (activeJump.kind === 'coda') {
+          state.codaEntered = true;
+          seekToBeat(activeJump.targetBeat + overshoot, { keepDs: true, keepAudio: true });
+          showToast(activeJump.label, 'info');
+        } else {
+          seekToBeat(activeJump.targetBeat + overshoot, { keepAudio: true });
+        }
       } else {
-        seekToBeat(activeJump.targetBeat + overshoot);
+        triggerNotesInRange(prevBeat - 0.02, Math.min(state.currentBeat + 0.01, jumpCap), bps, nowMs);
       }
-      // Fire destination downbeat immediately on this exact frame (zero gap/stutter)
-      if (!state.waitingNotes.length) {
-        triggerNotesInRange(activeJump.targetBeat - 0.001, state.currentBeat + 0.01, bps, nowMs);
+    } else if (audio.ctx) {
+      // Visual playhead locked directly to the hardware audio clock!
+      const nowSec = audio.ctx.currentTime;
+      while (state.pendingJumpFlips.length && nowSec >= state.pendingJumpFlips[0].atAudioTime) {
+        const flip = state.pendingJumpFlips.shift();
+        if (flip.kind === 'ds') {
+          state.dsTaken = true;
+          showToast(flip.label, 'info');
+        } else if (flip.kind === 'coda') {
+          state.codaEntered = true;
+          showToast(flip.label, 'info');
+        }
+        state.audioAnchorBeat = flip.targetBeat;
+        state.audioAnchorTime = flip.atAudioTime;
+        state.triggeredIds.clear();
       }
-    } else {
-      // Strictly clamp trigger lookahead inside jumpCap so destination-bar notes never pre-fire
-      const triggerUpper = Math.min(state.currentBeat + 0.01, jumpCap);
-      triggerNotesInRange(prevBeat - 0.02, triggerUpper, bps, nowMs);
-    }
+      state.currentBeat = Math.max(0, state.audioAnchorBeat + (nowSec - state.audioAnchorTime) * bps);
 
-    if (state.metronomeEnabled && !state.waitingNotes.length) {
-      const bi = Math.floor(state.currentBeat);
-      if (bi > state.lastMetroBeat && bi >= 0) {
-        state.lastMetroBeat = bi;
-        audio.playMetronomeClick(bi % state.score.beatsPerMeasure === 0);
+      // Drain scheduled visual events (sparks, paw prints, accent flashes) in sync with sound
+      while (state.pendingVisualEvents.length && nowSec >= state.pendingVisualEvents[0].whenSec) {
+        const ev = state.pendingVisualEvents.shift();
+        if (ev.accented) stage.triggerAccent(nowMs);
+        stage.spawnSparks(ev.midi, ev.tier);
       }
-    }
 
-    if (state.practiceMode === 'follow') {
-      for (const n of state.score.notes) {
-        if (!isNoteInInstrument(n) || !isTierPracticed(n.tier) || state.scoredIds.has(n.id)) continue;
-        if (n.startBeat < state.currentBeat - 0.45 && n.startBeat <= jumpCap) {
-          state.scoredIds.add(n.id);
-          state.totalChecked += 1;
-          state.streak = 0;
-          updateHud();
+      const activeJump = getActiveJumpBoundary(loop);
+      const jumpCap = activeJump ? activeJump.endBeat - 0.002 : Infinity;
+      if (state.practiceMode === 'follow') {
+        for (const n of state.score.notes) {
+          if (!isNoteInInstrument(n) || !isTierPracticed(n.tier) || state.scoredIds.has(n.id)) continue;
+          if (n.startBeat < state.currentBeat - 0.45 && n.startBeat <= jumpCap) {
+            state.scoredIds.add(n.id);
+            state.totalChecked += 1;
+            state.streak = 0;
+            updateHud();
+          }
         }
       }
-    }
-
-    if (!activeJump && state.currentBeat >= state.score.totalBeats + 0.5) {
-      stopPlayback();
-      seekToBeat(0);
+      if (!activeJump && state.currentBeat >= state.score.totalBeats + 0.5) {
+        stopPlayback();
+        seekToBeat(0);
+      }
     }
 
     els.seekSlider.value = String(state.currentBeat);
@@ -1215,6 +1408,7 @@ function bindEvents() {
   });
   els.speedSlider.addEventListener('input', () => {
     state.speed = Math.max(0.25, Math.min(2.0, Number.parseFloat(els.speedSlider.value) || 1.0));
+    reanchorAudioSpeed();
     updateTempoReadout();
     updateHud();
   });
@@ -1231,6 +1425,10 @@ function bindEvents() {
       state.hits = 0;
       state.totalChecked = 0;
       state.streak = 0;
+      if (state.isPlaying) {
+        if (state.practiceMode === 'wait') stopAudioScheduler();
+        else startAudioScheduler();
+      }
       updateHud();
     });
   });
