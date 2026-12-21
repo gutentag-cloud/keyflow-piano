@@ -16,6 +16,7 @@ import {
 import { fingerToSuperscript } from './fingering.js';
 import { computeExpressiveVelocity, getDynamicAtBeat } from './dynamics.js';
 import { BUILTIN_SONGS } from './songs.js';
+import { LIBRARY_CATALOG } from './libraryCatalog.js';
 import { parseMusicXML, parseMIDI, parseAbcOrNoteText } from './parsers.js';
 import { exportScoreToMidiBytes, triggerMidiDownload } from './midiExport.js';
 import { convertSheetInBrowser } from './browserOmr.js';
@@ -272,20 +273,62 @@ function getSongCategory(song) {
   return 'Imported & Custom';
 }
 
+const libraryCache = new Map();
+const catalogById = new Map(LIBRARY_CATALOG.map((e) => [e.id, e]));
+
+async function selectSongById(id) {
+  const eager = state.songs.find((x) => x.id === id);
+  if (eager) {
+    loadScore(eager);
+    return;
+  }
+  if (libraryCache.has(id)) {
+    loadScore(libraryCache.get(id));
+    return;
+  }
+  if (!catalogById.has(id) || !/^[a-z0-9-]+$/.test(id)) return;
+  try {
+    els.hudStatus.textContent = 'Loading score…';
+    const res = await fetch(`./data/library/${encodeURIComponent(id)}.json`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const notes = [
+      ...(data.upper || []).map(([midi, startBeat, durationBeats]) => ({ midi, startBeat, durationBeats, tier: 'upper' })),
+      ...(data.lower || []).map(([midi, startBeat, durationBeats]) => ({ midi, startBeat, durationBeats, tier: 'lower' })),
+    ];
+    const hydrated = normalizeScore({ ...data, notes });
+    libraryCache.set(id, hydrated);
+    loadScore(hydrated);
+  } catch (err) {
+    showToast(`Could not load score: ${err.message || 'network error'}`, 'error');
+    updateHud();
+  }
+}
+
 function populateSongSelect() {
   els.songSelect.replaceChildren();
   const order = ['Featured & Studies', 'Imported & Custom', 'Baroque', 'Classical', 'Romantic', 'Impressionist & Modern', 'Ragtime'];
   const groups = new Map();
-  for (const song of state.songs) {
-    const cat = getSongCategory(song);
+  const add = (cat, song) => {
     if (!groups.has(cat)) groups.set(cat, []);
     groups.get(cat).push(song);
+  };
+  const seenIds = new Set();
+  for (const song of state.songs) {
+    seenIds.add(song.id);
+    add(getSongCategory(song), song);
   }
+  for (const entry of LIBRARY_CATALOG) {
+    if (seenIds.has(entry.id)) continue;
+    add(entry.category || getSongCategory(entry), entry);
+  }
+  const totalCount = seenIds.size + LIBRARY_CATALOG.filter((e) => !seenIds.has(e.id)).length;
+  els.songSelect.title = `${totalCount} songs — click to browse or type to jump`;
   for (const cat of order) {
     const items = groups.get(cat);
     if (!items?.length) continue;
     const og = document.createElement('optgroup');
-    og.label = cat;
+    og.label = `${cat} (${items.length})`;
     for (const song of items) {
       const opt = document.createElement('option');
       opt.value = song.id;
@@ -1306,8 +1349,7 @@ function updateKeyModalDetail() {
 function bindEvents() {
   // Song select
   els.songSelect.addEventListener('change', () => {
-    const s = state.songs.find((x) => x.id === els.songSelect.value);
-    if (s) loadScore(s);
+    selectSongById(els.songSelect.value);
   });
 
   // Instrument toggle: Electone | Piano
