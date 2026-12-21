@@ -663,6 +663,79 @@ function handleUserNoteOff(midi, tier = 'upper', src = 'kbd') {
   stage.activeUserMidis.delete(midi);
 }
 
+function triggerNotesInRange(fromBeat, toBeat, bps, nowMs) {
+  const triggerBatch = [];
+  for (const n of state.score.notes) {
+    if (!isNoteInInstrument(n) || state.triggeredIds.has(n.id)) continue;
+    if (n.startBeat >= fromBeat && n.startBeat <= toBeat) {
+      const autoSound = state.practiceMode === 'watch' || !isTierPracticed(n.tier);
+      if (autoSound) {
+        state.triggeredIds.add(n.id);
+        triggerBatch.push(n);
+      }
+    }
+  }
+  if (!triggerBatch.length) return;
+
+  // Find top pitch per tier+beat so melody sings naturally over inner chord voices
+  const maxMidiByGroup = new Map();
+  for (const n of triggerBatch) {
+    const gk = `${n.tier}:${Math.round(n.startBeat * 50)}`;
+    maxMidiByGroup.set(gk, Math.max(maxMidiByGroup.get(gk) || -1, n.midi));
+  }
+  // Subtle human roll inside simultaneous notes (0–18 ms)
+  triggerBatch.sort((a, b) => a.startBeat - b.startBeat || a.midi - b.midi);
+  let rollIdx = 0;
+  let lastGroup = '';
+  for (const n of triggerBatch) {
+    const gk = `${n.tier}:${Math.round(n.startBeat * 50)}`;
+    if (gk !== lastGroup) {
+      rollIdx = 0;
+      lastGroup = gk;
+    } else {
+      rollIdx += 1;
+    }
+    const isChordTop = n.midi >= maxMidiByGroup.get(gk);
+    const expr = computeExpressiveVelocity(state.score, n, { isChordTop });
+    const durSec = Math.max(0.14, n.durationBeats / bps);
+    const delaySec = Math.min(0.022, rollIdx * 0.007);
+    audio.playNote(n.midi, {
+      durationSec: durSec,
+      velocity: expr.velocity,
+      tier: n.tier,
+      delaySec,
+      accented: expr.accented,
+    });
+    if (expr.accented) stage.triggerAccent(nowMs);
+    stage.spawnSparks(n.midi, n.tier);
+  }
+}
+
+function getActiveJumpBoundary(loop) {
+  const ds = state.score?.dsAlCoda;
+  const bpb = state.score?.beatsPerMeasure || 4;
+  if (loop) {
+    return { kind: 'loop', endBeat: loop.endBeat, targetBeat: loop.startBeat };
+  }
+  if (ds && !state.dsTaken && !state.codaEntered) {
+    return {
+      kind: 'ds',
+      endBeat: (ds.dsMeasure + 1) * bpb,
+      targetBeat: ds.segnoMeasure * bpb,
+      label: `D.S. → Bar ${ds.segnoMeasure + 1}`,
+    };
+  }
+  if (ds && state.dsTaken && !state.codaEntered) {
+    return {
+      kind: 'coda',
+      endBeat: (ds.toCodaMeasure + 1) * bpb,
+      targetBeat: ds.codaMeasure * bpb,
+      label: `To Coda → Bar ${ds.codaMeasure + 1}`,
+    };
+  }
+  return null;
+}
+
 function animationLoop(nowMs) {
   requestAnimationFrame(animationLoop);
 
@@ -672,14 +745,18 @@ function animationLoop(nowMs) {
 
     const bps = (state.score.bpm * state.speed) / 60;
     const prevBeat = state.currentBeat;
+    const loop = getLoopRange();
+    const activeJump = getActiveJumpBoundary(loop);
+    const jumpCap = activeJump ? activeJump.endBeat - 0.002 : Infinity;
 
     if (state.practiceMode === 'wait') {
+      const waitUpper = Math.min(state.currentBeat + 0.04, jumpCap);
       const unmet = state.score.notes.filter(
         (n) =>
           isNoteInInstrument(n) &&
           isTierPracticed(n.tier) &&
           !state.satisfiedWaitIds.has(n.id) &&
-          n.startBeat <= state.currentBeat + 0.04 &&
+          n.startBeat <= waitUpper &&
           n.startBeat >= state.currentBeat - 0.35
       );
       if (unmet.length) {
@@ -695,6 +772,33 @@ function animationLoop(nowMs) {
       state.currentBeat += dtSec * bps;
     }
 
+    // Handle loop / D.S. al Coda jump BEFORE triggering notes past the boundary
+    // so Bar 48 never bleeds into Bar 18, Bar 25 never bleeds into Coda, and
+    // sub-frame timing overshoot carries seamlessly onto the destination beat!
+    if (activeJump && state.currentBeat >= activeJump.endBeat) {
+      triggerNotesInRange(prevBeat - 0.02, jumpCap, bps, nowMs);
+      const overshoot = Math.max(0, Math.min(0.25, state.currentBeat - activeJump.endBeat));
+      if (activeJump.kind === 'ds') {
+        state.dsTaken = true;
+        seekToBeat(activeJump.targetBeat + overshoot, { keepDs: true });
+        showToast(activeJump.label, 'info');
+      } else if (activeJump.kind === 'coda') {
+        state.codaEntered = true;
+        seekToBeat(activeJump.targetBeat + overshoot, { keepDs: true });
+        showToast(activeJump.label, 'info');
+      } else {
+        seekToBeat(activeJump.targetBeat + overshoot);
+      }
+      // Fire destination downbeat immediately on this exact frame (zero gap/stutter)
+      if (!state.waitingNotes.length) {
+        triggerNotesInRange(activeJump.targetBeat - 0.001, state.currentBeat + 0.01, bps, nowMs);
+      }
+    } else {
+      // Strictly clamp trigger lookahead inside jumpCap so destination-bar notes never pre-fire
+      const triggerUpper = Math.min(state.currentBeat + 0.01, jumpCap);
+      triggerNotesInRange(prevBeat - 0.02, triggerUpper, bps, nowMs);
+    }
+
     if (state.metronomeEnabled && !state.waitingNotes.length) {
       const bi = Math.floor(state.currentBeat);
       if (bi > state.lastMetroBeat && bi >= 0) {
@@ -703,58 +807,10 @@ function animationLoop(nowMs) {
       }
     }
 
-    // Trigger newly reached notes with TRUE musical dynamics (p, mp, mf, f, ff, cresc., >)
-    // and subtle human chord-roll micro-timing so chords breathe naturally instead of sounding robotic!
-    const triggerBatch = [];
-    for (const n of state.score.notes) {
-      if (!isNoteInInstrument(n) || state.triggeredIds.has(n.id)) continue;
-      if (n.startBeat >= prevBeat - 0.02 && n.startBeat <= state.currentBeat + 0.01) {
-        const autoSound = state.practiceMode === 'watch' || !isTierPracticed(n.tier);
-        if (autoSound) {
-          state.triggeredIds.add(n.id);
-          triggerBatch.push(n);
-        }
-      }
-    }
-    if (triggerBatch.length) {
-      // Find top pitch per tier+beat so melody sings naturally over inner chord voices
-      const maxMidiByGroup = new Map();
-      for (const n of triggerBatch) {
-        const gk = `${n.tier}:${Math.round(n.startBeat * 50)}`;
-        maxMidiByGroup.set(gk, Math.max(maxMidiByGroup.get(gk) || -1, n.midi));
-      }
-      // Subtle human roll inside simultaneous notes (0–18 ms)
-      triggerBatch.sort((a, b) => a.startBeat - b.startBeat || a.midi - b.midi);
-      let rollIdx = 0;
-      let lastGroup = '';
-      for (const n of triggerBatch) {
-        const gk = `${n.tier}:${Math.round(n.startBeat * 50)}`;
-        if (gk !== lastGroup) {
-          rollIdx = 0;
-          lastGroup = gk;
-        } else {
-          rollIdx += 1;
-        }
-        const isChordTop = n.midi >= maxMidiByGroup.get(gk);
-        const expr = computeExpressiveVelocity(state.score, n, { isChordTop });
-        const durSec = Math.max(0.14, n.durationBeats / bps);
-        const delaySec = Math.min(0.022, rollIdx * 0.007);
-        audio.playNote(n.midi, {
-          durationSec: durSec,
-          velocity: expr.velocity,
-          tier: n.tier,
-          delaySec,
-          accented: expr.accented,
-        });
-        if (expr.accented) stage.triggerAccent(nowMs);
-        stage.spawnSparks(n.midi, n.tier);
-      }
-    }
-
     if (state.practiceMode === 'follow') {
       for (const n of state.score.notes) {
         if (!isNoteInInstrument(n) || !isTierPracticed(n.tier) || state.scoredIds.has(n.id)) continue;
-        if (n.startBeat < state.currentBeat - 0.45) {
+        if (n.startBeat < state.currentBeat - 0.45 && n.startBeat <= jumpCap) {
           state.scoredIds.add(n.id);
           state.totalChecked += 1;
           state.streak = 0;
@@ -763,20 +819,7 @@ function animationLoop(nowMs) {
       }
     }
 
-    const loop = getLoopRange();
-    const ds = state.score.dsAlCoda;
-    const bpb = state.score.beatsPerMeasure || 4;
-    if (loop && state.currentBeat >= loop.endBeat) {
-      seekToBeat(loop.startBeat);
-    } else if (!loop && ds && !state.dsTaken && !state.codaEntered && state.currentBeat >= (ds.dsMeasure + 1) * bpb) {
-      state.dsTaken = true;
-      seekToBeat(ds.segnoMeasure * bpb, { keepDs: true });
-      showToast(`D.S. → Bar ${ds.segnoMeasure + 1}`, 'info');
-    } else if (!loop && ds && state.dsTaken && !state.codaEntered && state.currentBeat >= (ds.toCodaMeasure + 1) * bpb) {
-      state.codaEntered = true;
-      seekToBeat(ds.codaMeasure * bpb, { keepDs: true });
-      showToast(`To Coda → Bar ${ds.codaMeasure + 1}`, 'info');
-    } else if (state.currentBeat >= state.score.totalBeats + 0.5) {
+    if (!activeJump && state.currentBeat >= state.score.totalBeats + 0.5) {
       stopPlayback();
       seekToBeat(0);
     }
