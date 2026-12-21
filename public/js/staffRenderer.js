@@ -148,41 +148,85 @@ export class GrandStaffRenderer {
       }
     }
 
-    const trebleTopClear = Math.max(24, maxTrebleAboveF5 * 5 + (this.showNoteLabels || this.showFingers ? 28 : 12));
-    const upperStaveY = (score.dsAlCoda ? 22 : 8) + trebleTopClear;
-    const trebleToBassGap = Math.max(
-      isElectone ? 104 : 118,
-      (isElectone ? 90 : 98) + Math.min(isElectone ? 30 : 44, maxTrebleBelowE4 * 4.5) + Math.min(isElectone ? 26 : 36, maxBassAboveA3 * 4)
-    );
-    const lowerStaveY = upperStaveY + trebleToBassGap;
-    const pedalStaveY = lowerStaveY + Math.max(96, 80 + Math.min(34, maxBassBelowG2 * 3.8));
-    const bottomPad = Math.max(58, 46 + maxBassBelowG2 * 5 + (this.showNoteLabels || this.showFingers ? 24 : 10));
+    const hasAnyLabel = this.showNoteLabels || this.showFingers;
+    const targetFitH = 358;
+    const dsPad = score.dsAlCoda ? 26 : 10;
 
-    const staffY = { upper: upperStaveY, lower: lowerStaveY, pedal: pedalStaveY };
+    // Two-pass vertical layout so scale-compensated note labels (~12px visual)
+    // and finger numbers (~10px visual) ALWAYS fit crisply with zero clipping!
+    const computeLayout = (notePx, fingerPx) => {
+      const topExtra = this.showNoteLabels
+        ? Math.ceil(notePx * 1.45 + (this.showFingers ? fingerPx * 1.25 : 6) + 12)
+        : (this.showFingers ? Math.ceil(fingerPx * 1.35 + 10) : 12);
+      const botExtra = this.showNoteLabels
+        ? Math.ceil(notePx * 1.45 + (this.showFingers ? fingerPx * 1.25 : 6) + 10)
+        : (this.showFingers ? Math.ceil(fingerPx * 1.35 + 8) : 10);
+      const trebleTopClear = Math.max(26, maxTrebleAboveF5 * 5 + topExtra);
+      const upperY = dsPad + trebleTopClear;
+      const dynLane = (score.dynamics?.length || score.hairpins?.length) ? 18 : 0;
+      const gapBase = isElectone ? 104 : 118;
+      const gapLabelPad = hasAnyLabel ? Math.ceil(notePx * 0.9 + (this.showFingers ? fingerPx * 0.7 : 0)) : 0;
+      const trebleToBassGap = Math.max(
+        gapBase + gapLabelPad + dynLane,
+        (isElectone ? 92 : 100) + gapLabelPad + dynLane + Math.min(isElectone ? 30 : 44, maxTrebleBelowE4 * 4.5) + Math.min(isElectone ? 26 : 36, maxBassAboveA3 * 4)
+      );
+      const lowerY = upperY + trebleToBassGap;
+      const pedalGapPad = (isElectone && hasAnyLabel) ? Math.ceil(notePx * 0.7) : 0;
+      const pedalY = lowerY + Math.max(100 + pedalGapPad, 84 + pedalGapPad + Math.min(34, maxBassBelowG2 * 3.8));
+      const bottomPad = Math.max(58, 44 + maxBassBelowG2 * 5 + botExtra);
+      const totalH = (isElectone ? pedalY : lowerY) + 40 + bottomPad;
+      const sc = isElectone
+        ? Math.max(0.51, Math.min(0.84, targetFitH / totalH))
+        : Math.max(0.61, Math.min(1.0, targetFitH / totalH));
+      return { upperY, lowerY, pedalY, totalH, sc };
+    };
+
+    const prov = computeLayout(13.5, 11);
+    const noteFontPx = Math.round(Math.max(12.8, Math.min(18.5, 12.2 / prov.sc)) * 10) / 10;
+    const fingerFontPx = Math.round(Math.max(10.8, Math.min(15.2, 10.1 / prov.sc)) * 10) / 10;
+    const accentFontPx = Math.round(Math.max(12, Math.min(17, 11.2 / prov.sc)) * 10) / 10;
+    this.labelMetrics = { noteFontPx, fingerFontPx, accentFontPx };
+
+    const layout = computeLayout(noteFontPx, fingerFontPx);
+    const staffY = { upper: layout.upperY, lower: layout.lowerY, pedal: layout.pedalY };
     this.tierY = staffY;
-    const logicalH = (isElectone ? pedalStaveY : lowerStaveY) + 40 + bottomPad;
-    // Fit entire staff vertically inside the 344px split pane so Piano & Electone PK never clip!
-    const scale = isElectone
-      ? Math.max(0.54, Math.min(0.82, 326 / logicalH))
-      : Math.max(0.68, Math.min(0.98, 326 / logicalH));
+    const logicalH = layout.totalH;
+    // Fit entire staff vertically inside the 378px split pane so Piano & Electone PK never clip!
+    const scale = layout.sc;
     this.renderScale = scale;
 
     // Smart per-measure widths based on max concurrent voice density, accidentals,
-    // and label width — prevents dense sextuplets (e.g. Bar 48) from overflowing barlines!
+    // and enlarged note-label widths — prevents dense sextuplets (e.g. Bar 48) from overflowing barlines!
     const keyHeaderExtra = 84 + Math.abs(score.keyFifths) * 14 + 34;
     const mWidths = [];
     for (let m = 0; m < score.totalMeasures; m += 1) {
       const mNotes = score.notes.filter(
         (n) => n.measureIndex === m && (isElectone || n.tier !== 'pedal')
       );
-      const upperEvents = new Set(mNotes.filter((n) => n.tier === 'upper').map((n) => Math.round(n.startBeat * 100))).size;
-      const lowerEvents = new Set(mNotes.filter((n) => n.tier === 'lower').map((n) => Math.round(n.startBeat * 100))).size;
-      const pedalEvents = isElectone ? new Set(mNotes.filter((n) => n.tier === 'pedal').map((n) => Math.round(n.startBeat * 100))).size : 0;
+      const countEvents = (tier) => {
+        const buckets = new Set(mNotes.filter((n) => n.tier === tier).map((n) => Math.round(n.startBeat * 100)));
+        return buckets.size;
+      };
+      const upperEvents = countEvents('upper');
+      const lowerEvents = countEvents('lower');
+      const pedalEvents = isElectone ? countEvents('pedal') : 0;
       const maxEvents = Math.max(1, upperEvents, lowerEvents, pedalEvents);
       const doubleAccs = mNotes.filter((n) => n.writtenAccidental === 2 || n.writtenAccidental === -2).length;
       const singleAccs = mNotes.filter((n) => n.writtenAccidental === 1 || n.writtenAccidental === -1 || n.writtenAccidental === 0).length;
-      const labelExtra = (this.showNoteLabels || this.showFingers) && maxEvents >= 10 ? maxEvents * 7 : 0;
-      const baseW = Math.max(220, Math.min(1180, 108 + maxEvents * 24 + labelExtra + doubleAccs * 14 + singleAccs * 5));
+      let labelExtra = 0;
+      if (this.showNoteLabels && maxEvents >= 6) {
+        const avgChars = this.notationStyle === 'solfege' ? 3.8 : (this.showOctaves ? 3.0 : 2.0);
+        const chordEvents = mNotes.filter((n, idx, arr) =>
+          arr.findIndex((o) => o.tier === n.tier && Math.abs(o.startBeat - n.startBeat) <= 0.04) !== idx
+        ).length;
+        const perEventW = avgChars * noteFontPx * 0.62 + 6;
+        const neededW = maxEvents * perEventW + Math.min(260, chordEvents * 10);
+        const defaultW = 108 + maxEvents * 24;
+        labelExtra = Math.max(0, Math.min(620, Math.ceil(neededW - defaultW + 30)));
+      } else if (this.showFingers && maxEvents >= 10) {
+        labelExtra = maxEvents * 5;
+      }
+      const baseW = Math.max(220, Math.min(1560, 108 + maxEvents * 24 + labelExtra + doubleAccs * 14 + singleAccs * 5));
       mWidths.push(m === 0 ? baseW + keyHeaderExtra : baseW);
     }
 
@@ -586,52 +630,84 @@ export class GrandStaffRenderer {
       groupBot.set(gk, Math.max(groupBot.has(gk) ? groupBot.get(gk) : -Infinity, botY));
     }
 
+    const { noteFontPx = 14, fingerFontPx = 11.5, accentFontPx = 12.5 } = this.labelMetrics || {};
+    const fingerGap = Math.round((noteFontPx * 0.94 + 2.5) * 10) / 10;
+    const accentGap = Math.round((fingerFontPx * 0.95 + 2.5) * 10) / 10;
+    const staggerStep = Math.round((noteFontPx * 0.92 + (this.showFingers ? fingerFontPx * 0.98 + 4 : 3)) * 10) / 10;
+    let prevLabelRightX = -Infinity;
+    let prevStagger = 0;
+
     for (const m of mappings) {
       const cx = m.vfNote.getAbsoluteX() + 5.5;
       if (!Number.isFinite(cx)) continue;
       const gk = m.beamGroupKey;
-      const baseTopY = Math.max(isUpper ? 34 : 18, groupTop.get(gk) - 5);
-      const baseBotY = Math.min(this.svgHeight - 18, groupBot.get(gk) + 12);
+      const baseTopY = Math.max(isUpper ? 38 : 22, groupTop.get(gk) - 5);
+      const baseBotY = Math.min(this.svgHeight - 20, groupBot.get(gk) + Math.round(noteFontPx * 0.98 + 2));
 
-      // Subtle engraved accent mark (>) strictly above/below accented noteheads
+      const fTxt = (this.showFingers && m.sourceNotes[0]?.finger)
+        ? (tier === 'pedal'
+          ? (m.sourceNotes[0].finger === 'heel' ? 'H' : 'T')
+          : m.sourceNotes.map((n) => n.finger).filter(Boolean).join(''))
+        : '';
+
+      let lbl = '';
+      let staggerRow = 0;
+      if (this.showNoteLabels) {
+        lbl = m.sourceNotes.length >= 2
+          ? `${formatNoteLabel(m.sourceNotes[0], { showOctave: this.showOctaves, notationStyle: this.notationStyle })}+`
+          : formatNoteLabel(m.sourceNotes[0], { showOctave: this.showOctaves, notationStyle: this.notationStyle });
+        const labelHalfW = lbl.length * noteFontPx * 0.36;
+        const fingerHalfW = fTxt.length * fingerFontPx * 0.34;
+        const halfW = Math.max(labelHalfW, fingerHalfW);
+        if (cx - halfW < prevLabelRightX + 4 && prevStagger === 0) {
+          staggerRow = 1;
+        }
+        prevLabelRightX = cx + halfW;
+        prevStagger = staggerRow;
+      }
+
+      const labelY = isUpper
+        ? Math.max(30, baseTopY - staggerRow * staggerStep)
+        : Math.min(this.svgHeight - (fTxt ? fingerGap + 5 : 8), baseBotY + staggerRow * staggerStep);
+
+      if (this.showNoteLabels && lbl) {
+        const el = document.createElementNS(SVG_NS, 'text');
+        el.setAttribute('x', String(cx));
+        el.setAttribute('y', String(labelY));
+        el.setAttribute('class', 'vf-note-label');
+        el.style.fontSize = `${noteFontPx}px`;
+        el.textContent = lbl;
+        this.svgEl.appendChild(el);
+      }
+
+      let hasFinger = false;
+      let fingerY = labelY;
+      if (fTxt) {
+        hasFinger = true;
+        fingerY = isUpper
+          ? (this.showNoteLabels ? labelY - fingerGap : baseTopY)
+          : (this.showNoteLabels ? labelY + fingerGap : baseBotY);
+        const el = document.createElementNS(SVG_NS, 'text');
+        el.setAttribute('x', String(cx));
+        el.setAttribute('y', String(Math.max(24, Math.min(this.svgHeight - 5, fingerY))));
+        el.setAttribute('class', `vf-finger-label vf-finger-${tier}`);
+        el.style.fontSize = `${fingerFontPx}px`;
+        el.textContent = fTxt;
+        this.svgEl.appendChild(el);
+      }
+
+      // Subtle engraved accent mark (>) strictly above/below labels & fingerings
       if (this.score && m.sourceNotes.some((sn) => isNoteAccented(this.score, sn))) {
         const accEl = document.createElementNS(SVG_NS, 'text');
         accEl.setAttribute('x', String(cx));
         const accY = isUpper
-          ? Math.max(26, baseTopY - (this.showNoteLabels ? 11 : 0) - (this.showFingers ? 10 : 0))
-          : Math.min(this.svgHeight - 4, baseBotY + (this.showNoteLabels ? 11 : 0) + (this.showFingers ? 10 : 0));
+          ? Math.max(22, (hasFinger ? fingerY : (this.showNoteLabels ? labelY : baseTopY)) - accentGap)
+          : Math.min(this.svgHeight - 3, (hasFinger ? fingerY : (this.showNoteLabels ? labelY : baseBotY)) + accentGap);
         accEl.setAttribute('y', String(accY));
         accEl.setAttribute('class', 'vf-accent-mark');
+        accEl.style.fontSize = `${accentFontPx}px`;
         accEl.textContent = '>';
         this.svgEl.appendChild(accEl);
-      }
-
-      if (this.showNoteLabels) {
-        const lbl = m.sourceNotes.length >= 2
-          ? `${formatNoteLabel(m.sourceNotes[0], { showOctave: this.showOctaves, notationStyle: this.notationStyle })}+`
-          : formatNoteLabel(m.sourceNotes[0], { showOctave: this.showOctaves, notationStyle: this.notationStyle });
-        const el = document.createElementNS(SVG_NS, 'text');
-        el.setAttribute('x', String(cx));
-        el.setAttribute('y', String(isUpper ? baseTopY : baseBotY));
-        el.setAttribute('class', 'vf-note-label');
-        el.textContent = lbl;
-        this.svgEl.appendChild(el);
-      }
-      if (this.showFingers && m.sourceNotes[0]?.finger) {
-        const fTxt = tier === 'pedal'
-          ? (m.sourceNotes[0].finger === 'heel' ? 'H' : 'T')
-          : m.sourceNotes.map((n) => n.finger).filter(Boolean).join('');
-        if (fTxt) {
-          const fy = isUpper
-            ? (this.showNoteLabels ? baseTopY - 10.5 : baseTopY)
-            : (this.showNoteLabels ? baseBotY + 11 : baseBotY);
-          const el = document.createElementNS(SVG_NS, 'text');
-          el.setAttribute('x', String(cx));
-          el.setAttribute('y', String(Math.max(24, Math.min(this.svgHeight - 6, fy))));
-          el.setAttribute('class', `vf-finger-label vf-finger-${tier}`);
-          el.textContent = fTxt;
-          this.svgEl.appendChild(el);
-        }
       }
     }
   }
@@ -733,6 +809,57 @@ export class GrandStaffRenderer {
           tuplets.push(tup);
           cursor = g.beat + 1;
           gi += 6;
+          continue;
+        }
+
+        // Detect true 3:2 eighth-note triplets (e.g. Moonlight Sonata, Chopin Nocturne, Clair de Lune)
+        let isTriplet = isOnBeat && gi + 2 < groups.length;
+        if (isTriplet) {
+          for (let k = 0; k < 3; k += 1) {
+            const tk = groups[gi + k];
+            const expected = g.beat + k / 3;
+            if (Math.abs(tk.beat - expected) > 0.03 || Math.abs(tk.notes[0].durationBeats - 1 / 3) > 0.05) {
+              isTriplet = false;
+              break;
+            }
+          }
+        }
+
+        if (isTriplet) {
+          const tNotes = [];
+          const bKey = `tri-${Math.round(g.beat * 100)}`;
+          for (let k = 0; k < 3; k += 1) {
+            const tk = groups[gi + k];
+            const keys = tk.notes.map(noteToVexKey);
+            const sn = new StaveNote({ clef, keys, duration: '8', autoStem: true });
+            tk.notes.forEach((n, idx) => {
+              if (n.writtenAccidental !== null && n.writtenAccidental !== undefined) {
+                const sym = n.writtenAccidental === 0 ? 'n' : alterToAscii(n.writtenAccidental);
+                if (sym) sn.addModifier(new Accidental(sym), idx);
+              }
+            });
+            vfNotes.push(sn);
+            tNotes.push(sn);
+            mappings.push({ vfNote: sn, sourceNotes: tk.notes, beat: tk.beat, beamGroupKey: bKey, inTuplet: true });
+          }
+          let beamDir = tier === 'upper' ? 1 : -1;
+          try {
+            const beam = new Beam(tNotes);
+            if (typeof beam.getStemDirection === 'function') beamDir = beam.getStemDirection();
+            beams.push(beam);
+          } catch {
+            // Skip malformed beam
+          }
+          const tup = new Tuplet(tNotes, {
+            numNotes: 3,
+            notesOccupied: 2,
+            ratioed: false,
+            bracketed: false,
+          });
+          tup.setTupletLocation(beamDir < 0 ? Tuplet.LOCATION_BOTTOM : Tuplet.LOCATION_TOP);
+          tuplets.push(tup);
+          cursor = g.beat + 1;
+          gi += 3;
           continue;
         }
 

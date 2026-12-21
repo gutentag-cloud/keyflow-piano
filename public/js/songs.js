@@ -8,6 +8,7 @@
 
 import { normalizeScore } from './musicTheory.js';
 import { PULSE_TONY_ANN_RAW } from './pulseTonyAnn.js';
+import { PUBLIC_DOMAIN_SONGS_RAW } from './publicDomainSongs.js';
 
 function voice(items, tier) {
   const out = [];
@@ -366,6 +367,7 @@ const RAW_SONGS = [
       ], 'pedal'),
     ],
   },
+  ...PUBLIC_DOMAIN_SONGS_RAW,
 ];
 
 export const BUILTIN_SONGS = RAW_SONGS.map((s) => normalizeScore(s));
