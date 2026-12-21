@@ -266,7 +266,7 @@ function getSongCategory(song) {
   }
   if (comp.includes('bach') || comp.includes('pachelbel') || comp.includes('petzold')) return 'Baroque';
   if (comp.includes('mozart') || comp.includes('beethoven')) return 'Classical';
-  if (comp.includes('chopin') || comp.includes('brahms') || comp.includes('schumann')) return 'Romantic';
+  if (comp.includes('chopin') || comp.includes('brahms') || comp.includes('schumann') || comp.includes('tchaikovsky')) return 'Romantic';
   if (comp.includes('debussy') || comp.includes('satie')) return 'Impressionist & Modern';
   if (comp.includes('joplin')) return 'Ragtime';
   return 'Imported & Custom';
