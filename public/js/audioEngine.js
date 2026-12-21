@@ -44,6 +44,7 @@ export class PianoAudioEngine {
     this.upperVoice = 'grand';    // 'grand' | 'stagea' | 'organ' | 'strings'
     this.onSamplesProgress = null;
     this.scheduledVoices = [];
+    this.scheduledByKey = new Map();
   }
 
   setInstrument(mode) {
@@ -276,10 +277,21 @@ export class PianoAudioEngine {
           : (tier === 'upper' ? (isGrandAcoustic ? 0.34 : 0.18) : (isGrandAcoustic ? 0.28 : 0.14));
       const holdSec = Math.max(isGrandAcoustic ? 0.26 : 0.16, durationSec + legatoTail);
       const stopAt = now + holdSec;
+
+      // Same-key re-strike damping (just like a real grand piano damper catching the string
+      // right before the hammer hits again — eliminates phasing/mud on rapid repeated notes!)
+      const strikeKey = `${tier}:${midi}`;
+      const prevEntry = this.scheduledByKey.get(strikeKey);
+      if (prevEntry && prevEntry.endAt > now && prevEntry.startAt < now) {
+        prevEntry.voice?.forceFade?.(Math.max(ctx.currentTime, now - 0.004), 0.075);
+      }
+
       voice.stop(stopAt);
-      // Track polyphony so fast passages never clip or overload CPU
-      this.scheduledVoices.push({ voice, endAt: stopAt + relTime });
-      if (this.scheduledVoices.length > 52) {
+      const entry = { voice, startAt: now, endAt: stopAt + relTime };
+      this.scheduledByKey.set(strikeKey, entry);
+      this.scheduledVoices.push(entry);
+      // Prune expired voices and gently cap polyphony so fast passages stay clean & crisp
+      if (this.scheduledVoices.length > 48) {
         const nowClock = ctx.currentTime;
         this.scheduledVoices = this.scheduledVoices.filter((v) => v.endAt > nowClock);
         while (this.scheduledVoices.length > 52) {
@@ -574,6 +586,7 @@ export class PianoAudioEngine {
       entry.voice?.forceFade ? entry.voice.forceFade(now, 0.14) : entry.voice?.stop(now);
     }
     this.scheduledVoices = [];
+    this.scheduledByKey.clear();
   }
 
   playMetronomeClick(isAccent = false, whenSec = null) {

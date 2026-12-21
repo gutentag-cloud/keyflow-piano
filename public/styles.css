@@ -139,8 +139,15 @@ body {
 }
 
 .clean-select option {
-  background: #0f172a;
+  background: #171228;
   color: var(--text);
+}
+
+.clean-select optgroup {
+  background: #110d1f;
+  color: #b9acd6;
+  font-style: normal;
+  font-weight: 700;
 }
 
 .key-badge {

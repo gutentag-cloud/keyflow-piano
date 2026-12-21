@@ -258,15 +258,43 @@ function populateKeySelect(sel, selected = 0) {
   }
 }
 
+function getSongCategory(song) {
+  const id = String(song.id || '').toLowerCase();
+  const comp = String(song.composer || '').toLowerCase();
+  if (id.startsWith('pdf-') || id.startsWith('import-') || id.startsWith('pulse') || id.startsWith('summer')) {
+    return 'Featured & Studies';
+  }
+  if (comp.includes('bach') || comp.includes('pachelbel') || comp.includes('petzold')) return 'Baroque';
+  if (comp.includes('mozart') || comp.includes('beethoven')) return 'Classical';
+  if (comp.includes('chopin') || comp.includes('brahms') || comp.includes('schumann')) return 'Romantic';
+  if (comp.includes('debussy') || comp.includes('satie')) return 'Impressionist & Modern';
+  if (comp.includes('joplin')) return 'Ragtime';
+  return 'Imported & Custom';
+}
+
 function populateSongSelect() {
   els.songSelect.replaceChildren();
+  const order = ['Featured & Studies', 'Imported & Custom', 'Baroque', 'Classical', 'Romantic', 'Impressionist & Modern', 'Ragtime'];
+  const groups = new Map();
   for (const song of state.songs) {
-    const opt = document.createElement('option');
-    opt.value = song.id;
-    const ks = getKeySignatureInfo(song.keyFifths, song.mode);
-    opt.textContent = `${song.title} (${ks.shortName})`;
-    if (song.id === state.score.id) opt.selected = true;
-    els.songSelect.appendChild(opt);
+    const cat = getSongCategory(song);
+    if (!groups.has(cat)) groups.set(cat, []);
+    groups.get(cat).push(song);
+  }
+  for (const cat of order) {
+    const items = groups.get(cat);
+    if (!items?.length) continue;
+    const og = document.createElement('optgroup');
+    og.label = cat;
+    for (const song of items) {
+      const opt = document.createElement('option');
+      opt.value = song.id;
+      const ks = getKeySignatureInfo(song.keyFifths, song.mode);
+      opt.textContent = `${song.title} (${ks.shortName})`;
+      if (song.id === state.score.id) opt.selected = true;
+      og.appendChild(opt);
+    }
+    els.songSelect.appendChild(og);
   }
 }
 
@@ -992,10 +1020,13 @@ function animationLoop(nowMs) {
       state.currentBeat = Math.max(0, state.audioAnchorBeat + (nowSec - state.audioAnchorTime) * bps);
 
       // Drain scheduled visual events (sparks, paw prints, accent flashes) in sync with sound
+      // Guard against stale bursts when returning from a backgrounded browser tab.
       while (state.pendingVisualEvents.length && nowSec >= state.pendingVisualEvents[0].whenSec) {
         const ev = state.pendingVisualEvents.shift();
-        if (ev.accented) stage.triggerAccent(nowMs);
-        stage.spawnSparks(ev.midi, ev.tier);
+        if (nowSec - ev.whenSec < 0.25) {
+          if (ev.accented) stage.triggerAccent(nowMs);
+          stage.spawnSparks(ev.midi, ev.tier);
+        }
       }
 
       const activeJump = getActiveJumpBoundary(loop);

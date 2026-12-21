@@ -159,7 +159,7 @@ export class GrandStaffRenderer {
         ? Math.ceil(notePx * 1.45 + (this.showFingers ? fingerPx * 1.25 : 6) + 12)
         : (this.showFingers ? Math.ceil(fingerPx * 1.35 + 10) : 12);
       const botExtra = this.showNoteLabels
-        ? Math.ceil(notePx * 1.45 + (this.showFingers ? fingerPx * 1.25 : 6) + 10)
+        ? Math.ceil(notePx * 1.65 + (this.showFingers ? fingerPx * 1.35 : 6) + 18)
         : (this.showFingers ? Math.ceil(fingerPx * 1.35 + 8) : 10);
       const trebleTopClear = Math.max(26, maxTrebleAboveF5 * 5 + topExtra);
       const upperY = dsPad + trebleTopClear;
@@ -219,7 +219,7 @@ export class GrandStaffRenderer {
         const chordEvents = mNotes.filter((n, idx, arr) =>
           arr.findIndex((o) => o.tier === n.tier && Math.abs(o.startBeat - n.startBeat) <= 0.04) !== idx
         ).length;
-        const perEventW = avgChars * noteFontPx * 0.62 + 6;
+        const perEventW = avgChars * noteFontPx * 0.72 + 8;
         const neededW = maxEvents * perEventW + Math.min(260, chordEvents * 10);
         const defaultW = 108 + maxEvents * 24;
         labelExtra = Math.max(0, Math.min(620, Math.ceil(neededW - defaultW + 30)));
@@ -622,8 +622,8 @@ export class GrandStaffRenderer {
       const stemDir = m.vfNote.getStemDirection();
       if (stemDir >= 0) topY -= beamExtra + (isUpper ? tupExtra : 0);
       else botY += beamExtra + (!isUpper ? tupExtra : 0);
-      if (m.inTuplet && isUpper) topY -= 12;
-      if (m.inTuplet && !isUpper) botY += 12;
+      if (m.inTuplet && isUpper) topY -= 16;
+      if (m.inTuplet && !isUpper) botY = Math.max(botY + 18, staveBotY + 30);
 
       const gk = m.beamGroupKey;
       groupTop.set(gk, Math.min(groupTop.has(gk) ? groupTop.get(gk) : Infinity, topY));
@@ -656,7 +656,7 @@ export class GrandStaffRenderer {
         lbl = m.sourceNotes.length >= 2
           ? `${formatNoteLabel(m.sourceNotes[0], { showOctave: this.showOctaves, notationStyle: this.notationStyle })}+`
           : formatNoteLabel(m.sourceNotes[0], { showOctave: this.showOctaves, notationStyle: this.notationStyle });
-        const labelHalfW = lbl.length * noteFontPx * 0.36;
+        const labelHalfW = lbl.length * noteFontPx * 0.42;
         const fingerHalfW = fTxt.length * fingerFontPx * 0.34;
         const halfW = Math.max(labelHalfW, fingerHalfW);
         if (cx - halfW < prevLabelRightX + 4 && prevStagger === 0) {
