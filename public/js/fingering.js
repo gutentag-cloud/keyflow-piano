@@ -68,25 +68,62 @@ function unaryFingerCost(midi, finger, nextMidi, prevMidi, hand, localSpan) {
   const black = isBlackKey(midi);
   let cost = 0;
 
-  // Mild preference for balanced middle fingers on isolated notes
-  if (finger === 3) cost -= 0.15;
-  if (finger === 2) cost -= 0.1;
+  // Mild preference for balanced middle fingers on neutral isolated notes
+  if (finger === 3) cost -= 0.08;
+  if (finger === 2) cost -= 0.06;
 
-  // Avoid thumb on black keys unless it's a chord/octave or big arpeggio where unavoidable
-  if (finger === 1 && black) {
-    // Allow thumb gently on low root of wide arpeggio/oscillation (e.g. G#5 in Pulse Bar 1)
-    const isLocalBottom = (prevMidi === null || midi <= prevMidi) && (nextMidi === null || midi <= nextMidi);
-    const isLocalTop = (prevMidi === null || midi >= prevMidi) && (nextMidi === null || midi >= nextMidi);
-    if (hand === 'right' && isLocalBottom && localSpan >= 5) cost += 0.1;
-    else if (hand === 'left' && isLocalTop && localSpan >= 5) cost += 0.1;
-    else cost += 4.2;
+  // Bass / leap-origin ergonomics:
+  // A lone low LH bass note leaping up (waltz, nocturne, rag, consolation) uses pinky 5!
+  // A lone high RH peak leaping down uses 5; a lone low RH note leaping up prefers 1 (or 2 on black).
+  const jumpFromPrev = prevMidi !== null ? Math.abs(midi - prevMidi) : 99;
+  const jumpToNext = nextMidi !== null ? Math.abs(nextMidi - midi) : 99;
+  if (hand === 'left') {
+    const isLowBassAnchor = (nextMidi !== null && nextMidi - midi >= 6)
+      && (prevMidi === null || midi <= prevMidi - 4);
+    const isFinalBassDrop = nextMidi === null && prevMidi !== null && prevMidi - midi >= 10;
+    if (isLowBassAnchor || isFinalBassDrop) {
+      if (finger === 5) cost -= 3.2;
+      else if (finger === 4) cost -= 0.8;
+      else cost += 2.2;
+    }
+    const isHighInnerPeak = (prevMidi !== null && midi - prevMidi >= 6)
+      && (nextMidi !== null && midi - nextMidi >= 3);
+    if (isHighInnerPeak && !black && finger === 1) cost -= 1.1;
+  } else {
+    const isHighPeak = (nextMidi !== null && midi - nextMidi >= 7)
+      && (prevMidi === null || midi - prevMidi >= 7);
+    if (isHighPeak) {
+      if (finger === 5) cost -= 2.2;
+      else if (finger === 4) cost -= 0.6;
+    }
+    const isLowAnchor = (nextMidi !== null && nextMidi - midi >= 7)
+      && (prevMidi === null || prevMidi - midi >= 7);
+    if (isLowAnchor) {
+      if (!black && finger === 1) cost -= 1.8;
+      else if (black && finger === 2) cost -= 0.8;
+    }
   }
 
-  // Avoid pinky on black key during stepwise passage, okay as peak/bottom of motif
+  // Avoid thumb on black keys unless it's a wide leap (>= 8 st) in thumb direction,
+  // or the true pivot of a wide oscillating motif (not the bottom of a stepwise run!)
+  if (finger === 1 && black) {
+    const isLocalBottom = (prevMidi === null || midi <= prevMidi) && (nextMidi === null || midi <= nextMidi);
+    const isLocalTop = (prevMidi === null || midi >= prevMidi) && (nextMidi === null || midi >= nextMidi);
+    const wideJumpOut = (hand === 'right' && nextMidi !== null && nextMidi - midi >= 8)
+      || (hand === 'left' && nextMidi !== null && midi - nextMidi >= 8);
+    const wideJumpIn = (hand === 'right' && prevMidi !== null && prevMidi - midi >= 8)
+      || (hand === 'left' && prevMidi !== null && midi - prevMidi >= 8);
+    if (hand === 'right' && isLocalBottom && localSpan >= 7 && jumpFromPrev >= 3 && jumpToNext >= 3) cost += 0.55;
+    else if (hand === 'left' && isLocalTop && localSpan >= 7 && jumpFromPrev >= 3 && jumpToNext >= 3 && !(jumpToNext <= 5 && jumpFromPrev <= 5 && localSpan >= 10)) cost += 0.55;
+    else if (wideJumpOut || wideJumpIn) cost += 1.1;
+    else cost += 5.2;
+  }
+
+  // Avoid pinky on black key during stepwise passages; okay on peaks/bottoms/bass anchors
   if (finger === 5 && black) {
     const isPeak = (hand === 'right' && (nextMidi === null || midi >= nextMidi) && (prevMidi === null || midi >= prevMidi))
       || (hand === 'left' && (nextMidi === null || midi <= nextMidi) && (prevMidi === null || midi <= prevMidi));
-    cost += isPeak ? 0.35 : 2.6;
+    cost += isPeak ? 0.15 : 2.8;
   }
 
   return cost;
@@ -99,27 +136,30 @@ function transitionCost(prevMidi, prevF, curMidi, curF, gapBeats, hand, isPrevCh
   const curBlack = isBlackKey(curMidi);
   const prevBlack = isBlackKey(prevMidi);
 
-  // Relaxed reset across a rest / phrase break OR big leap from a chord (>= 12 semitones)
-  if (gapBeats >= 1.5 || ((isPrevChord || isCurChord) && absInt >= 12)) {
-    return (hand === 'right' && signedInt > 0 ? curF === 1 : hand === 'left' && signedInt < 0 ? curF === 1 : false) ? -0.3 : Math.abs(curF - 2) * 0.15;
+  // Relaxed reset across a rest / phrase break OR leap wider than a 9th (>= 14 semitones),
+  // OR wide chord leap (>= 12 semitones). Prevents contorting fingers before bass jumps
+  // (e.g. Consolation No. 3 LH C#2->F3, Chopin Prelude 28-15 Ab3->Ab2).
+  if (gapBeats >= 1.5 || absInt >= 14 || ((isPrevChord || isCurChord) && absInt >= 12)) {
+    return 0;
   }
 
-  // Exact repeated note: stay on same finger cleanly (slight bonus)
+  // Exact repeated note: stay on same finger cleanly
   if (absInt === 0) {
-    return curF === prevF ? -0.4 : (gapBeats <= 0.35 ? 1.4 : 2.2);
+    return curF === prevF ? -0.4 : (gapBeats <= 0.35 ? 1.8 : 2.6);
   }
 
-  // Same finger on DIFFERENT pitches (legato break / awkward hop)
+  // Same finger on DIFFERENT pitches (legato break / awkward hop) — allow only on slow chord shifts
+  // or explicit octave-plus hand repositions (>= 12 semitones).
   if (curF === prevF) {
-    return gapBeats <= 0.35 ? 18.0 : 9.0;
+    if (absInt >= 12) return 2.2;
+    if (isPrevChord && isCurChord && gapBeats >= 0.4) return 2.8;
+    return gapBeats <= 0.35 ? 24.0 : 11.0;
   }
 
   let cost = 0;
-
-  // Moving in the natural hand direction (thumb -> pinky) or inverse (pinky -> thumb)
   const fDelta = curF - prevF; // positive = toward pinky
 
-  // Normal non-crossing move
+  // Normal non-crossing move (thumb -> pinky ascending in RH / descending in LH)
   if ((signedInt > 0 && fDelta > 0) || (signedInt < 0 && fDelta < 0)) {
     const lo = Math.min(prevF, curF);
     const hi = Math.max(prevF, curF);
@@ -127,54 +167,61 @@ function transitionCost(prevMidi, prevF, curMidi, curF, gapBeats, hand, isPrevCh
 
     if (absInt < minR) cost += (minR - absInt) * 3.0;
     else if (absInt < prefLo) cost += (prefLo - absInt) * 1.1;
-    else if (absInt > maxR) cost += 7.0 + (absInt - maxR) * 2.5;
+    else if (absInt > maxR) {
+      // On octave-plus leaps (12-13 st), allow clean hand-lift repositioning instead of
+      // forcing awkward same-finger hops or pinky crossings onto bass anchors.
+      cost += absInt >= 12 ? 3.2 : 7.5 + (absInt - maxR) * 2.5;
+    }
     else if (absInt > prefHi) cost += (absInt - prefHi) * 1.8;
-    else cost -= 0.4; // Natural ergonomic span!
+    else cost -= 0.45;
 
-    // Small bonus for using adjacent/scaled fingers on small 2nds/3rds
-    if (absInt <= 2 && Math.abs(fDelta) === 1) cost -= 1.2;
-    if (absInt >= 3 && absInt <= 4 && Math.abs(fDelta) === 2) cost -= 0.6;
+    // Bonus for natural adjacent fingers on 2nds/3rds, matching triad/octave shapes
+    if (absInt <= 2 && Math.abs(fDelta) === 1) cost -= 1.35;
+    if (absInt >= 3 && absInt <= 4 && Math.abs(fDelta) === 2) cost -= 0.65;
     if (absInt === 5 && lo === 1 && hi === 3) cost -= 0.6;
-    if (absInt >= 6 && absInt <= 8 && lo === 1 && hi === 4) cost -= 0.5;
-    if (absInt >= 8 && lo === 1 && hi === 5) cost -= 1.0;
+    if (absInt >= 6 && absInt <= 8 && lo === 1 && hi === 4) cost -= 0.55;
+    if (absInt >= 8 && lo === 1 && hi === 5) cost -= 1.1;
 
-    // Slight bonus for 1-2-3 on triadic white-black-black arpeggios like G-Bb-Eb (D# major)
+    // Classic 1-2-3 / 1-2-4 arpeggio flow on wide broken chords
     if (absInt >= 3 && absInt <= 5 && ((prevF === 1 && curF === 2) || (prevF === 2 && curF === 3))) {
-      cost -= 0.55;
+      cost -= 0.45;
     }
     return cost;
   }
 
-  // Crossover / Thumb-under! (Only natural when thumb (1) is involved!)
+  // Crossover: finger over thumb (1 -> 2/3/4 going descending RH / ascending LH)
   if (prevF === 1 && curF >= 2 && curF <= 4 && absInt <= 5) {
-    // 1 -> 2, 3, 4 going thumb->pinky reversed (descending RH, ascending LH)
-    cost = 1.6;
-    if (curF === 2 && absInt <= 2) cost = 1.9;
-    if (curF === 3) cost = 0.85;
-    if (curF === 4 && absInt <= 2) cost = 1.3;
-    if (prevBlack && !curBlack) cost += 2.2; // awkward crossing off black thumb
+    const isStep = absInt <= 2;
+    cost = 1.9;
+    if (curF === 3) cost = 0.8;
+    else if (curF === 4) cost = (isStep && !curBlack) ? 2.8 : 1.35; // avoid 1->4 on plain white steps!
+    else if (curF === 2) cost = isStep ? 2.2 : 1.7;
+    if (prevBlack && !curBlack) cost += 2.4;
     if (prevBlack && curBlack) cost += 1.6;
     if (absInt >= 4 && curF !== 3 && curF !== 2) cost += 1.8;
     return cost;
   }
+
+  // Thumb under: (2/3/4 -> 1 going ascending RH / descending LH)
   if (curF === 1 && prevF >= 2 && prevF <= 4 && absInt <= 5) {
-    // 2, 3, 4 -> 1 thumb under (ascending RH, descending LH)
-    cost = 1.5;
+    const isStep = absInt <= 2;
+    cost = 1.8;
     if (prevF === 3) cost = 0.7;
-    if (prevF === 4) cost = 1.1;
-    if (prevF === 2 && absInt <= 2) cost = 2.1;
-    if (curBlack && !prevBlack) cost += 4.2; // thumb crossing under onto black key
-    if (curBlack && prevBlack) cost += 2.6;
+    else if (prevF === 4) cost = (isStep && !prevBlack) ? 2.6 : 1.25; // avoid 4->1 on plain white steps!
+    else if (prevF === 2) cost = isStep ? 2.2 : 1.8;
+    if (curBlack && !prevBlack) cost += 4.6;
+    if (curBlack && prevBlack) cost += 2.8;
     if (prevBlack && !curBlack && (prevF === 3 || prevF === 4) && absInt >= 3 && absInt <= 5) {
-      // Classic smooth black->white arpeggio thumb-under (e.g. D#4(3) -> F##4(1) = G!)
-      cost = 0.35;
+      // Smooth black->white arpeggio thumb-under (e.g. D#4(3) -> F##4(1))
+      cost = 0.3;
     }
     return cost;
   }
 
-  // Pinky crossing or non-thumb finger crossing: strongly discouraged!
-  if (isPrevChord || isCurChord) return 3.2; // chords allow hand shifts cleanly
-  return 11.5 + absInt * 0.4;
+  // Pinky crossing or non-thumb finger crossing: strongly discouraged (allow clean lift on octave+ leaps)
+  if (absInt >= 12) return 3.8;
+  if (isPrevChord || isCurChord) return 3.2;
+  return 13.0 + absInt * 0.45;
 }
 
 function assignManualFingering(tierNotes, hand) {
@@ -182,28 +229,45 @@ function assignManualFingering(tierNotes, hand) {
   const groups = groupByBeat(tierNotes);
   const N = groups.length;
 
-  // Solve in contiguous phrase chunks so DP memory/time stays instantaneous even on long pieces
-  const CHUNK_MAX = 64;
+  // Split ONLY at genuine rests (>= 1.0 beat) — NEVER cut arbitrarily mid-phrase!
+  // Eliminates seam violations like Pulse Bar 48 A#4(3) -> D#5(3).
   let start = 0;
-
-  while (start < N) {
-    let end = Math.min(N, start + CHUNK_MAX);
-    // Prefer splitting cleanly at a rest/phrase gap >= 1.5 beats
-    if (end < N) {
-      for (let i = end - 1; i > start + 16; i -= 1) {
-        const gPrev = groups[i - 1];
-        const gCur = groups[i];
-        const dur = gPrev.notes[0].durationBeats;
-        if (gCur.startBeat - (gPrev.startBeat + dur) >= 1.0) {
-          end = i;
-          break;
-        }
-      }
+  for (let i = 1; i < N; i += 1) {
+    const gPrev = groups[i - 1];
+    const gCur = groups[i];
+    const maxEnd = Math.max(...gPrev.notes.map((n) => n.startBeat + n.durationBeats));
+    if (gCur.startBeat - maxEnd >= 1.0 && i - start >= 1) {
+      solveChunkDP(groups.slice(start, i), hand);
+      start = i;
     }
-
-    solveChunkDP(groups.slice(start, end), hand);
-    start = end;
   }
+  solveChunkDP(groups.slice(start, N), hand);
+}
+
+function chordAnchor(chord, fingers, neighborMidi) {
+  if (chord.length === 1) return { midi: chord[0].midi, finger: fingers ? fingers[0] : null };
+  if (neighborMidi === null) {
+    const mid = Math.floor(chord.length / 2);
+    return { midi: chord[mid].midi, finger: fingers ? fingers[mid] : null };
+  }
+  let bestIdx = 0;
+  let bestDist = Infinity;
+  for (let k = 0; k < chord.length; k += 1) {
+    const d = Math.abs(chord[k].midi - neighborMidi);
+    if (d < bestDist) {
+      bestDist = d;
+      bestIdx = k;
+    }
+  }
+  return { midi: chord[bestIdx].midi, finger: fingers ? fingers[bestIdx] : null };
+}
+
+function traceFinger(parent, idx, fAtIdx, targetIdx) {
+  let f = fAtIdx;
+  for (let j = idx; j > targetIdx; j -= 1) {
+    f = parent[j][f];
+  }
+  return f;
 }
 
 function solveChunkDP(groups, hand) {
@@ -234,36 +298,37 @@ function solveChunkDP(groups, hand) {
     const isChord = chord.length >= 2;
     const prevG = i > 0 ? groups[i - 1] : null;
     const nextG = i + 1 < M ? groups[i + 1] : null;
-    const prevMidi = prevG ? prevG.notes[Math.floor(prevG.notes.length / 2)].midi : null;
-    const nextMidi = nextG ? nextG.notes[Math.floor(nextG.notes.length / 2)].midi : null;
+    const curRefMidi = chord[Math.floor(chord.length / 2)].midi;
+    const prevMidi = prevG ? chordAnchor(prevG.notes, null, curRefMidi).midi : null;
+    const nextMidi = nextG ? chordAnchor(nextG.notes, null, curRefMidi).midi : null;
 
     if (isChord) {
       const fingers = chooseChordFingers(chord, hand);
       chordMap.set(i, fingers);
-      // Anchor DP state on the chord's middle finger so transitions stay smooth
-      const anchorIdx = Math.floor(fingers.length / 2);
-      const anchorF = fingers[anchorIdx];
-      const anchorMidi = chord[anchorIdx].midi;
+      const inAnchor = chordAnchor(chord, fingers, prevMidi);
+      const anchorMidi = inAnchor.midi;
+      const stateF = inAnchor.finger;
 
       if (i === 0) {
-        dp[i][anchorF] = 0;
+        dp[i][stateF] = 0;
       } else {
         const pChord = prevG.notes.length >= 2;
-        const pIdx = Math.floor(prevG.notes.length / 2);
-        const pMidi = prevG.notes[pIdx].midi;
+        const pFingers = pChord ? chordMap.get(i - 1) : null;
+        const pMidi = pChord ? chordAnchor(prevG.notes, pFingers, anchorMidi).midi : prevG.notes[0].midi;
         const gap = Math.max(0, g.startBeat - (prevG.startBeat + prevG.notes[0].durationBeats));
         let best = Infinity;
         let bestP = 3;
         for (const pf of STATES) {
           if (!Number.isFinite(dp[i - 1][pf])) continue;
-          const c = dp[i - 1][pf] + transitionCost(pMidi, pf, anchorMidi, anchorF, gap, hand, pChord, true);
+          const effPf = pChord ? chordAnchor(prevG.notes, pFingers, anchorMidi).finger : pf;
+          const c = dp[i - 1][pf] + transitionCost(pMidi, effPf, anchorMidi, stateF, gap, hand, pChord, true);
           if (c < best) {
             best = c;
             bestP = pf;
           }
         }
-        dp[i][anchorF] = best;
-        parent[i][anchorF] = bestP;
+        dp[i][stateF] = best;
+        parent[i][stateF] = bestP;
       }
       continue;
     }
@@ -277,14 +342,16 @@ function solveChunkDP(groups, hand) {
       });
     } else {
       const pChord = prevG.notes.length >= 2;
-      const pIdx = Math.floor(prevG.notes.length / 2);
-      const pMidi = prevG.notes[pIdx].midi;
+      const pFingers = pChord ? chordMap.get(i - 1) : null;
+      const pAnchor = pChord ? chordAnchor(prevG.notes, pFingers, midi) : { midi: prevG.notes[0].midi, finger: null };
+      const pMidi = pAnchor.midi;
       const gap = Math.max(0, g.startBeat - (prevG.startBeat + prevG.notes[0].durationBeats));
 
-      // Check 2-step & 4-step pitch echo for rock-solid consistent oscillating motifs
-      // (e.g. D#6-B5-A#5-B5-G#5-B5-A#5-B5 keeps the exact same finger on B5 & A#5 every beat!)
+      // Motif-period pitch echoes (2 = Alberti/trill, 4 = Pulse/16ths, 6 = sextuplets/triplets, 8 = 2-beat ostinato)
+      // Uses exact traceFinger lookup so bonuses actually reward repeating the SAME finger!
       const echo2 = i >= 2 && groups[i - 2].notes.length === 1 && groups[i - 2].notes[0].midi === midi;
       const echo4 = i >= 4 && groups[i - 4].notes.length === 1 && groups[i - 4].notes[0].midi === midi;
+      const echo6 = i >= 6 && groups[i - 6].notes.length === 1 && groups[i - 6].notes[0].midi === midi;
       const echo8 = i >= 8 && groups[i - 8].notes.length === 1 && groups[i - 8].notes[0].midi === midi;
 
       STATES.forEach((f, idx) => {
@@ -292,16 +359,19 @@ function solveChunkDP(groups, hand) {
         let bestP = 3;
         for (const pf of STATES) {
           if (!Number.isFinite(dp[i - 1][pf])) continue;
+          const effPf = pChord ? pAnchor.finger : pf;
           let bonus = 0;
-          if (echo2 && parent[i - 1][pf] === f) bonus -= 2.2;
-          if (echo4 && i >= 4) {
-            const p3 = groups[i - 3].notes[0]?.midi;
-            if (p3 === prevMidi) bonus -= 0.4;
+          if (echo2 && traceFinger(parent, i - 1, pf, i - 2) === f) bonus -= 1.15;
+          if (echo4 && traceFinger(parent, i - 1, pf, i - 4) === f) {
+            const p3 = groups[i - 3].notes.length === 1 ? groups[i - 3].notes[0].midi : null;
+            bonus -= p3 === prevMidi ? 0.65 : 0.25;
           }
-          if (echo8 && i >= 8) {
-            bonus -= 0.15;
+          if (echo6 && traceFinger(parent, i - 1, pf, i - 6) === f) {
+            const p5 = groups[i - 5].notes.length === 1 ? groups[i - 5].notes[0].midi : null;
+            bonus -= p5 === prevMidi ? 0.85 : 0.35;
           }
-          const c = dp[i - 1][pf] + transitionCost(pMidi, pf, midi, f, gap, hand, pChord, false) + unary[idx] + bonus;
+          if (echo8 && traceFinger(parent, i - 1, pf, i - 8) === f) bonus -= 0.35;
+          const c = dp[i - 1][pf] + transitionCost(pMidi, effPf, midi, f, gap, hand, pChord, false) + unary[idx] + bonus;
           if (c < best) {
             best = c;
             bestP = pf;
@@ -369,10 +439,12 @@ function chooseChordFingers(chord, hand) {
     const gap2 = chord[2].midi - chord[1].midi;
     if (hand === 'right') {
       if (span >= 9 && gap1 >= 4 && gap2 <= 4) return [1, 3, 5];
+      if (gap1 >= 6 && gap2 <= 3) return [1, 4, 5];
       if (span >= 8 || gap2 >= 5) return [1, 2, 5];
       return [1, 3, 5];
     }
     if (span >= 9 && gap2 >= 4 && gap1 <= 4) return [5, 3, 1];
+    if (gap2 >= 6 && gap1 <= 3) return [5, 4, 1];
     if (span >= 8 || gap1 >= 5) return [5, 2, 1];
     return [5, 3, 1];
   }
